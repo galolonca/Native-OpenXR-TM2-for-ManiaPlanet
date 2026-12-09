@@ -1,0 +1,22 @@
+# Build outputs
+bin/
+obj/
+*.obj
+*.o
+*.dll
+*.exe
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.idb
+
+# Visual Studio / IDE
+.vs/
+*.suo
+*.user
+*.sln.docstates
+
+# Runtime logs & user configs
+*.log
+tm2_vr.ini

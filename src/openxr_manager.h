@@ -1,0 +1,344 @@
+#pragma once
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi.h>
+
+#define XR_USE_PLATFORM_WIN32
+#define XR_USE_GRAPHICS_API_D3D11
+#include "openxr/openxr.h"
+#include "openxr/openxr_platform.h"
+
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <utility>
+#include <vector>
+
+#include "xinput_hook.h"
+
+struct OpenXRSwapchain {
+    XrSwapchain handle = XR_NULL_HANDLE;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+    std::vector<XrSwapchainImageD3D11KHR> images;
+    std::vector<ID3D11RenderTargetView*> rtvs;
+};
+
+class OpenXRManager {
+public:
+    struct UIOverlayCaptureState {
+        ID3D11RenderTargetView* gameRTV = nullptr;
+        ID3D11Texture2D* gameBB = nullptr;
+        ID3D11BlendState* prevBlend = nullptr;
+        FLOAT prevFactor[4] = {};
+        UINT prevMask = 0xFFFFFFFFu;
+    };
+
+    static OpenXRManager& Get();
+
+    bool Initialize(ID3D11Device* device, ID3D11DeviceContext* context);
+    void Shutdown();
+    void OnResizeBuffers();
+    void SetGameSwapChain(IDXGISwapChain* swapChain, HWND hwnd);
+
+    // Called from IDXGISwapChain::Present
+    void OnPresent(ID3D11Texture2D* gameBackBuffer, bool& outDisableVsync);
+
+    bool IsInitialized() const { return m_initialized.load(std::memory_order_relaxed); }
+    bool IsStereoOverrideActive() const { return m_stereoOverrideActive.load(std::memory_order_relaxed); }
+
+    // Called from Hooked_BeginCamRender on ManiaPlanet's render thread
+    void NotifyWorldRendered();
+    void UpdateMenuCameraFrustum(float tanLeft, float tanRight, float tanBottom, float tanTop);
+    bool GetEyeRenderData(uint32_t& outEyeIdx, XrPosef& outPose, XrFovf& outFov,
+                          XrVector3f& outHeadPos, XrVector3f& outRecenterPos, float& outRecenterYaw);
+    void NotifyEyeRendered(uint32_t eyeIdx);
+
+    // Called from Hooked_RenderOverlaysInner and Hooked_OMSetBlendState
+    bool ShouldSeparateUI() const;
+    bool BeginUIOverlayCapture(UIOverlayCaptureState& outState);
+    void EndUIOverlayCapture(UIOverlayCaptureState& state);
+    bool IsCapturingUIOnThisThread(ID3D11DeviceContext* ctx) const;
+    ID3D11BlendState* GetUIBlendState(ID3D11BlendState* orig);
+
+    // Native Virtual Desktop VR resolution control
+    bool GetDesiredRenderSize(uint32_t& outW, uint32_t& outH) const;
+    bool ShouldPreventFullscreen() const;
+    bool IsNativeVrResolutionActive() const;
+    void DisableNativeVrResolutionRuntime();
+    void NotifyFullscreenBlocked();
+
+    // Called from XInputHook for VR controller driving & haptic rumble
+    void GetControllerInput(VRControllerInput& outInput);
+    void SetGameVibration(float left, float right);
+
+private:
+    OpenXRManager() = default;
+    ~OpenXRManager() { Shutdown(); }
+
+    bool LoadOpenXRRuntime();
+    bool CreateInstance();
+    bool CreateSession(ID3D11Device* device);
+    bool InitBlitResources();
+    void ReleaseBlitResources();
+    void ReleaseCopyTexture();
+    void ReleaseOverlayTextures();
+    void ReleaseUIBlendCache();
+
+    bool EnsureCopyTexture(const D3D11_TEXTURE2D_DESC& bbDesc);
+    bool EnsureOverlayTextures(const D3D11_TEXTURE2D_DESC& bbDesc, DXGI_FORMAT rtvFmt);
+    bool EnsureSwapchain(OpenXRSwapchain& sc, uint32_t width, uint32_t height, DXGI_FORMAT format);
+    void DestroySwapchain(OpenXRSwapchain& sc);
+    void DestroyAllSwapchains();
+
+    bool BlitSRVToSwapchain(OpenXRSwapchain& sc, ID3D11ShaderResourceView* srcSRV,
+                            float uMin, float vMin, float uSize, float vSize);
+    bool BlitToSwapchain(OpenXRSwapchain& sc, ID3D11Texture2D* gameBackBuffer,
+                         float uMin, float vMin, float uSize, float vSize);
+    bool BlitUIQuadToSwapchain(OpenXRSwapchain& sc, ID3D11ShaderResourceView* uiSRV,
+                               uint32_t texW, uint32_t texH,
+                               float cursorU, float cursorV, bool cursorVisible,
+                               bool isOpaqueMode, bool isLaser = false);
+    void CompositeWorldAndUIToRTV(ID3D11RenderTargetView* targetRTV, uint32_t width, uint32_t height);
+    void BlitSRVToRTV(ID3D11RenderTargetView* targetRTV, ID3D11ShaderResourceView* srcSRV, uint32_t width, uint32_t height);
+
+    void QueryCursorState(bool inRace, float& outU, float& outV, bool& outVisible);
+
+    bool InitActions();
+    void DestroyActions();
+    void UpdateControllers(bool inRace, bool quadInteractive, const XrPosef& quadPose, float quadW, float quadH);
+    void UpdateLaserPointer(bool quadInteractive, const XrPosef& quadPose, float quadW, float quadH, float trigL, float trigR);
+    void ComputeMenuQuadGeometry(float fallbackW, float fallbackH, XrPosef& outPose, float& outW, float& outH);
+    void EnsureBorderlessWindowFit(HWND hwnd);
+    void ReleaseLaserMouseIfHeld();
+    void TriggerHapticPulse(int hand, float amplitude, int durationMs);
+    void FlushHaptics(bool inRace);
+
+    bool BeginNextXRFrame();
+    void EndXRFrameEmpty();
+    void SubmitEndFrame(const XrFrameEndInfo& endInfo);
+    void ResetOpenXRResources(bool unloadRuntime);
+    void RecenterAll();
+    void RecenterQuadUnlocked(const XrVector3f& headPos, const XrQuaternionf& headQuat);
+    void PollHotkeys();
+
+    HMODULE m_runtimeModule = nullptr;
+    PFN_xrGetInstanceProcAddr m_pfnGetInstanceProcAddr = nullptr;
+
+    // OpenXR function pointers
+    PFN_xrCreateInstance m_xrCreateInstance = nullptr;
+    PFN_xrDestroyInstance m_xrDestroyInstance = nullptr;
+    PFN_xrGetSystem m_xrGetSystem = nullptr;
+    PFN_xrGetSystemProperties m_xrGetSystemProperties = nullptr;
+    PFN_xrCreateSession m_xrCreateSession = nullptr;
+    PFN_xrDestroySession m_xrDestroySession = nullptr;
+    PFN_xrBeginSession m_xrBeginSession = nullptr;
+    PFN_xrEndSession m_xrEndSession = nullptr;
+    PFN_xrWaitFrame m_xrWaitFrame = nullptr;
+    PFN_xrBeginFrame m_xrBeginFrame = nullptr;
+    PFN_xrEndFrame m_xrEndFrame = nullptr;
+    PFN_xrLocateViews m_xrLocateViews = nullptr;
+    PFN_xrCreateReferenceSpace m_xrCreateReferenceSpace = nullptr;
+    PFN_xrDestroySpace m_xrDestroySpace = nullptr;
+    PFN_xrEnumerateViewConfigurationViews m_xrEnumerateViewConfigurationViews = nullptr;
+    PFN_xrEnumerateSwapchainFormats m_xrEnumerateSwapchainFormats = nullptr;
+    PFN_xrCreateSwapchain m_xrCreateSwapchain = nullptr;
+    PFN_xrDestroySwapchain m_xrDestroySwapchain = nullptr;
+    PFN_xrEnumerateSwapchainImages m_xrEnumerateSwapchainImages = nullptr;
+    PFN_xrAcquireSwapchainImage m_xrAcquireSwapchainImage = nullptr;
+    PFN_xrWaitSwapchainImage m_xrWaitSwapchainImage = nullptr;
+    PFN_xrReleaseSwapchainImage m_xrReleaseSwapchainImage = nullptr;
+    PFN_xrPollEvent m_xrPollEvent = nullptr;
+    PFN_xrGetD3D11GraphicsRequirementsKHR m_xrGetD3D11GraphicsRequirementsKHR = nullptr;
+
+    // Optional OpenXR Actions / Haptics function pointers
+    PFN_xrStringToPath m_xrStringToPath = nullptr;
+    PFN_xrCreateActionSet m_xrCreateActionSet = nullptr;
+    PFN_xrDestroyActionSet m_xrDestroyActionSet = nullptr;
+    PFN_xrCreateAction m_xrCreateAction = nullptr;
+    PFN_xrDestroyAction m_xrDestroyAction = nullptr;
+    PFN_xrSuggestInteractionProfileBindings m_xrSuggestInteractionProfileBindings = nullptr;
+    PFN_xrAttachSessionActionSets m_xrAttachSessionActionSets = nullptr;
+    PFN_xrCreateActionSpace m_xrCreateActionSpace = nullptr;
+    PFN_xrSyncActions m_xrSyncActions = nullptr;
+    PFN_xrGetActionStateBoolean m_xrGetActionStateBoolean = nullptr;
+    PFN_xrGetActionStateFloat m_xrGetActionStateFloat = nullptr;
+    PFN_xrGetActionStateVector2f m_xrGetActionStateVector2f = nullptr;
+    PFN_xrLocateSpace m_xrLocateSpace = nullptr;
+    PFN_xrApplyHapticFeedback m_xrApplyHapticFeedback = nullptr;
+
+    XrInstance m_instance = XR_NULL_HANDLE;
+    XrSystemId m_systemId = XR_NULL_SYSTEM_ID;
+    XrSession m_session = XR_NULL_HANDLE;
+    XrSpace m_localSpace = XR_NULL_HANDLE;
+    XrSpace m_viewSpace = XR_NULL_HANDLE;
+    XrSessionState m_sessionState = XR_SESSION_STATE_UNKNOWN;
+
+    // OpenXR Actions & Controller Spaces
+    XrActionSet m_actionSet = XR_NULL_HANDLE;
+    XrPath m_handPaths[2] = { XR_NULL_PATH, XR_NULL_PATH };
+    XrAction m_actAimPose = XR_NULL_HANDLE;
+    XrAction m_actTrigger = XR_NULL_HANDLE;
+    XrAction m_actGrip = XR_NULL_HANDLE;
+    XrAction m_actThumbstick = XR_NULL_HANDLE;
+    XrAction m_actThumbstickClick = XR_NULL_HANDLE;
+    XrAction m_actBtnA = XR_NULL_HANDLE;
+    XrAction m_actBtnB = XR_NULL_HANDLE;
+    XrAction m_actBtnX = XR_NULL_HANDLE;
+    XrAction m_actBtnY = XR_NULL_HANDLE;
+    XrAction m_actBtnMenu = XR_NULL_HANDLE;
+    XrAction m_actHaptic = XR_NULL_HANDLE;
+    XrSpace m_aimSpace[2] = { XR_NULL_HANDLE, XR_NULL_HANDLE };
+    bool m_actionsInitialized = false;
+
+    ID3D11Device* m_d3d11Device = nullptr;
+    ID3D11DeviceContext* m_d3d11Context = nullptr;
+    std::atomic<IDXGISwapChain*> m_gameSwapChain{ nullptr };
+    std::atomic<HWND> m_gameHwnd{ nullptr };
+
+    // D3D11 Blit & Composite Pipelines
+    ID3D11VertexShader* m_vs = nullptr;
+    ID3D11PixelShader* m_ps = nullptr;
+    ID3D11PixelShader* m_psUiBlit = nullptr;
+    ID3D11PixelShader* m_psComposite = nullptr;
+    ID3D11SamplerState* m_sampler = nullptr;
+    ID3D11RasterizerState* m_rsState = nullptr;
+    ID3D11DepthStencilState* m_dsState = nullptr;
+    ID3D11BlendState* m_blendState = nullptr;
+    ID3D11Buffer* m_cbParams = nullptr;
+    ID3D11Buffer* m_cbUiParams = nullptr;
+
+    ID3D11Texture2D* m_copyTex = nullptr;
+    ID3D11ShaderResourceView* m_copySRV = nullptr;
+    uint32_t m_copyW = 0;
+    uint32_t m_copyH = 0;
+    DXGI_FORMAT m_copySrcFmt = DXGI_FORMAT_UNKNOWN;
+    DXGI_FORMAT m_copySrvFmt = DXGI_FORMAT_UNKNOWN;
+
+    // Separated 3D World & Transparent UI capture textures
+    ID3D11Texture2D* m_worldCleanTex = nullptr;
+    ID3D11ShaderResourceView* m_worldCleanSRV = nullptr;
+    ID3D11ShaderResourceView* m_worldMirrorSRV = nullptr;
+    ID3D11Texture2D* m_uiCleanTex = nullptr;
+    ID3D11ShaderResourceView* m_uiCleanSRV = nullptr;
+    ID3D11ShaderResourceView* m_uiMirrorSRV = nullptr;
+    uint32_t m_ovW = 0;
+    uint32_t m_ovH = 0;
+    DXGI_FORMAT m_ovBbFmt = DXGI_FORMAT_UNKNOWN;
+    DXGI_FORMAT m_ovXrSrvFmt = DXGI_FORMAT_UNKNOWN;
+    DXGI_FORMAT m_ovMirrorSrvFmt = DXGI_FORMAT_UNKNOWN;
+
+    std::mutex m_blendCacheMutex;
+    std::vector<std::pair<D3D11_BLEND_DESC, ID3D11BlendState*>> m_uiBlendCache;
+
+    // Swapchains
+    DXGI_FORMAT m_swapchainFormat = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    OpenXRSwapchain m_eyeSwapchains[2];
+    OpenXRSwapchain m_quadSwapchain;
+
+    XrViewConfigurationView m_viewConfigs[2] = {};
+    XrView m_views[2] = {};
+    XrFrameState m_frameState{ XR_TYPE_FRAME_STATE };
+
+    // Thread-safe pose & AER handoff between Present and GameHooks
+    std::mutex m_poseMutex;
+    XrView m_latchedViews[2] = {};
+    XrVector3f m_headPos{ 0.0f, 0.0f, 0.0f };
+    XrQuaternionf m_headQuat{ 0.0f, 0.0f, 0.0f, 1.0f };
+    bool m_hasValidPose = false;
+    bool m_hasRecentered = false;
+    XrVector3f m_recenterPos{ 0.0f, 0.0f, 0.0f };
+    float m_recenterYaw = 0.0f;
+    uint32_t m_targetEye = 0;
+    uint32_t m_appliedEye = 0xFFFFFFFFu;
+    bool m_menuFrustumValid = false;
+    float m_menuTanLeft = -0.7f;
+    float m_menuTanRight = 0.7f;
+    float m_menuTanBottom = -0.4f;
+    float m_menuTanTop = 0.4f;
+    bool m_loggedMenuFrustum = false;
+    float m_lastLoggedMenuSpanX = 0.0f;
+    float m_lastLoggedMenuSpanY = 0.0f;
+    float m_lastLoggedMenuMidX = 0.0f;
+    float m_lastLoggedMenuMidY = 0.0f;
+
+    // AER frame state
+    bool m_frameActive = false;
+    bool m_aerCaptured[2] = { false, false };
+    XrView m_aerViews[2] = {};
+    int m_aerStaleCount = 0;
+    bool m_aerHadUI = false;
+
+    // UI separation / 3D world presence per frame
+    std::atomic<bool> m_worldRenderedThisFrame{ false };
+    std::atomic<bool> m_uiCapturedThisFrame{ false };
+    std::atomic<bool> m_loggedFirstUICapture{ false };
+    uint32_t m_noWorldFrameCount = 0;
+
+    // Menu Quad anchor
+    bool m_quadAnchorInitialized = false;
+    XrPosef m_quadAnchorPose{ {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -2.2f} };
+
+    // Cursor tracking for auto-hide during race
+    POINT m_lastCursorPt{ 0, 0 };
+    ULONGLONG m_lastCursorMoveMs = 0;
+    bool m_hasLastCursorPt = false;
+
+    // Hotkey edge-detection state
+    bool m_prevKeyState[16] = {};
+
+    // Native VR resolution fallback & logging state
+    std::atomic<bool> m_nativeResRuntimeOk{ true };
+    std::atomic<bool> m_blockedFullscreen{ false };
+    bool m_borderlessApplied = false;
+    int m_borderlessRecheckFrames = 120;
+    bool m_loggedFullscreenExitAttempt = false;
+    bool m_loggedFirstLaserHit = false;
+    bool m_loggedFocusWarning = false;
+    bool m_loggedWindowClientRect = false;
+    uint32_t m_modePollCounter = 0;
+    bool m_prevInRaceForProfile = false;
+
+    // Controller, UI laser & haptics state
+    std::mutex m_ctrlMutex;
+    VRControllerInput m_ctrlInput{};
+    bool m_ctrlSyncedThisFrame = false;
+    float m_lastTrigL = 0.0f;
+    float m_lastTrigR = 0.0f;
+    bool m_prevBtnL3 = false;
+    bool m_prevBtnR3 = false;
+    bool m_prevBtnY = false;
+    int m_activePointerHand = 1; // 0=Left, 1=Right
+    bool m_handHadHit[2] = { false, false };
+    float m_handLastU[2] = { 0.5f, 0.5f };
+    float m_handLastV[2] = { 0.5f, 0.5f };
+    ULONGLONG m_handLastMoveMs[2] = { 0, 0 };
+    ULONGLONG m_activeOffQuadSinceMs = 0;
+    bool m_laserHitValid = false;
+    float m_laserU = 0.5f;
+    float m_laserV = 0.5f;
+    bool m_hasPrevLaserUV = false;
+    float m_prevLaserU = 0.5f;
+    float m_prevLaserV = 0.5f;
+    bool m_laserMouseDown = false;
+
+    std::mutex m_vibMutex;
+    float m_gameVibLeft = 0.0f;
+    float m_gameVibRight = 0.0f;
+    ULONGLONG m_lastGameVibMs = 0;
+    bool m_prevHapticActive[2] = { false, false };
+    ULONGLONG m_pulseEndMs[2] = { 0, 0 };
+    float m_pulseAmp[2] = { 0.0f, 0.0f };
+
+    std::atomic<bool> m_initialized{ false };
+    std::atomic<bool> m_stereoOverrideActive{ false };
+    std::atomic<bool> m_sessionRunning{ false };
+    uint32_t m_getSystemFailCount = 0;
+    uint32_t m_endFrameFailCount = 0;
+    int m_lastLoggedVrMode = -1;
+};
