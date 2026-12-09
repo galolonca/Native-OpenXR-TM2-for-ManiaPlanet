@@ -70,8 +70,9 @@ Implemented as a standalone `d3d11.dll` proxy — **no Openplanet**, no external
 - **Requirements:** Windows x64, Visual Studio 2022 (Desktop development with C++, `ml64`, Windows SDK).
 - Run `build.bat` from the repository root; the compiled proxy is written to `bin\d3d11.dll`.
 
-### License & Credits
+### Authors & License
 
+- **Authors:** [galolonca](https://github.com/galolonca) & Antigravity (Google DeepMind)
 - Released under the [MIT License](LICENSE).
 - Uses [MinHook](https://github.com/TsudaKageyu/minhook) (BSD-2-Clause) and Khronos [OpenXR SDK headers](https://github.com/KhronosGroup/OpenXR-SDK) (Apache-2.0).
 
@@ -143,7 +144,8 @@ Implemented as a standalone `d3d11.dll` proxy — **no Openplanet**, no external
 - **Требования:** Windows x64, Visual Studio 2022 (Desktop development with C++, `ml64`, Windows SDK).
 - Запустить `build.bat` в корне репозитория; готовый прокси соберётся в `bin\d3d11.dll`.
 
-### Лицензия и благодарности
+### Авторы и лицензия
 
+- **Авторы:** [galolonca](https://github.com/galolonca) и Antigravity (Google DeepMind)
 - Распространяется под лицензией [MIT License](LICENSE).
 - Использует [MinHook](https://github.com/TsudaKageyu/minhook) (BSD-2-Clause) и заголовки Khronos [OpenXR SDK](https://github.com/KhronosGroup/OpenXR-SDK) (Apache-2.0).
