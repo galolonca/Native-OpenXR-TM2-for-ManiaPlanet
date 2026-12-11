@@ -61,6 +61,7 @@ struct VRConfig {
     bool enableControllers = true;
     float stickDeadzone = 0.06f;
     bool disableCarGlassReflections = true;
+    bool showControllersInMenu = true;
 
     std::string activeProfileKey = "Default";
     std::map<std::string, ModeCameraProfile> modeProfiles;
@@ -193,6 +194,7 @@ inline void SaveVRConfigUnlocked(const VRConfig& cfg) {
     fprintf(f, "enableControllers=%d\n", cfg.enableControllers ? 1 : 0);
     fprintf(f, "stickDeadzone=%.3f\n", cfg.stickDeadzone);
     fprintf(f, "disableCarGlassReflections=%d\n", cfg.disableCarGlassReflections ? 1 : 0);
+    fprintf(f, "showControllersInMenu=%d\n", cfg.showControllersInMenu ? 1 : 0);
     GetDisableCarGlassReflectionsAtomic().store(cfg.disableCarGlassReflections, std::memory_order_relaxed);
     GetActivePresetAtomic().store(cfg.presetIndex, std::memory_order_relaxed);
 
@@ -270,6 +272,7 @@ inline void LoadVRConfig() {
     cfg.enableControllers = (GetPrivateProfileIntA("VR", "enableControllers", cfg.enableControllers ? 1 : 0, path) != 0);
     cfg.stickDeadzone = std::clamp(ReadIniFloat("VR", "stickDeadzone", cfg.stickDeadzone, path), 0.0f, 0.35f);
     cfg.disableCarGlassReflections = (GetPrivateProfileIntA("VR", "disableCarGlassReflections", cfg.disableCarGlassReflections ? 1 : 0, path) != 0);
+    cfg.showControllersInMenu = (GetPrivateProfileIntA("VR", "showControllersInMenu", cfg.showControllersInMenu ? 1 : 0, path) != 0);
 
     if (loadedVersion < 2) {
         cfg.configVersion = 2;

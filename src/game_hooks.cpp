@@ -122,7 +122,18 @@ std::atomic<bool>  g_loggedSecondaryMenuCam{ false };
 std::atomic<bool>  g_loggedOverlay3dMenuCam{ false };
 std::atomic<bool>  g_loggedMenuPickDecouple{ false };
 std::atomic<bool>  g_loggedPreventCarHide{ false };
+std::atomic<bool>  g_loggedCamPickerRestore{ false };
+std::atomic<uint32_t> g_leakedStackLogCount{ 0 };
 std::atomic<void*> g_app{ nullptr };
+
+void*     g_lastMenuPickCam = nullptr;
+ULONGLONG g_lastMenuPickCamMs = 0;
+bool      g_hasLastMenuOrigPick = false;
+float     g_lastMenuOrigPickNdcX = 0.0f;
+float     g_lastMenuOrigPickNdcY = 0.0f;
+float     g_lastMenuOrigPickTanX = 0.0f;
+float     g_lastMenuOrigPickTanY = 0.0f;
+ULONGLONG g_lastMenuOrigPickMs = 0;
 
 std::mutex g_diagMutex;
 bool       g_hasMenuDiag = false;
@@ -499,12 +510,40 @@ struct CamOverrideEntry {
     Vec3 vrDir;
     Vec3 vrPos;
     bool isMenuOverride;
+    bool hasSavedOrigPickRay;
+    float origPickNdcX;
+    float origPickNdcY;
+    float origPickTanX;
+    float origPickTanY;
 };
 
-constexpr int kMaxOverrideDepth = 8;
+constexpr int kMaxOverrideDepth = 32;
 thread_local CamOverrideEntry t_stack[kMaxOverrideDepth];
 thread_local int t_depth = 0;
 thread_local int t_overlayDepth = 0;
+
+void RestoreCamPickerOrigRay(void* cam, float ndcX, float ndcY, float tanX, float tanY) {
+    if (!cam) return;
+    void* camPicker = nullptr;
+    if (SafeReadPtr(static_cast<const char*>(cam) + OFF_CAM_PICKER, &camPicker) && camPicker) {
+        char* camPickerBase = static_cast<char*>(camPicker);
+        SafeWriteFloat2(camPickerBase + OFF_PICKER_NDC,    ndcX, ndcY);
+        SafeWriteFloat3(camPickerBase + OFF_PICKER_DIR,    tanX, tanY, 1.0f);
+        SafeWriteFloat3(camPickerBase + OFF_PICKER_ORIGIN, 0.0f, 0.0f, 0.0f);
+    }
+}
+
+void RestoreCameraEntryState(const CamOverrideEntry& e) {
+    g_fnCamSetLoc(e.cam, &e.origLoc, 0);
+    g_fnCamSetFrustum(e.cam, &e.rawFrustum);
+    SafeWriteU32(static_cast<char*>(e.cam) + OFF_CAM_FOV_RECT_ENABLE, e.origFovRectEnable);
+    if (e.isMenuOverride && e.hasSavedOrigPickRay) {
+        RestoreCamPickerOrigRay(e.cam, e.origPickNdcX, e.origPickNdcY, e.origPickTanX, e.origPickTanY);
+        if (!g_loggedCamPickerRestore.exchange(true, std::memory_order_relaxed)) {
+            LOG("Restoring menu camPicker to origLoc ray on EndCamRender/Overlay boundaries");
+        }
+    }
+}
 
 void SuppressVehicleHideInVR(void* camCtrl, void* outResult) {
     if (!OpenXRManager::Get().IsStereoOverrideActive() || !GameHooks::IsInRace()) {
@@ -621,6 +660,14 @@ void __fastcall Hooked_HeavyUpdate(void* app) {
 void __fastcall Hooked_RenderOverlaysInner(void* vp, void* rect, uint32_t layerAfter3D, void* a4) {
     const int prevDepth = t_overlayDepth;
     ScopedIntGuard overlayGuard(t_overlayDepth);
+
+    if (layerAfter3D == 1 && prevDepth == 0 && !GameHooks::IsInRace()) {
+        if (g_hasLastMenuOrigPick && g_lastMenuPickCam && (GetTickCount64() - g_lastMenuOrigPickMs) < 250) {
+            RestoreCamPickerOrigRay(g_lastMenuPickCam,
+                                    g_lastMenuOrigPickNdcX, g_lastMenuOrigPickNdcY,
+                                    g_lastMenuOrigPickTanX, g_lastMenuOrigPickTanY);
+        }
+    }
 
     if (layerAfter3D == 1 && prevDepth == 0 && OpenXRManager::Get().ShouldSeparateUI()) {
         OpenXRManager::UIOverlayCaptureState cap{};
@@ -757,9 +804,12 @@ void __fastcall Hooked_BeginCamRender(void* vp, void* cam, void* backup) {
                 spanX > 0.1f && spanY > 0.1f) {
                 const float aspect = spanX / spanY;
                 if (aspect >= 1.2f && aspect <= 2.4f) {
-                    OpenXRManager::Get().UpdateMenuCameraFrustum(
-                        effFrustum.tanLeft, effFrustum.tanRight,
-                        effFrustum.tanBottom, effFrustum.tanTop);
+                    const ULONGLONG nowMs = GetTickCount64();
+                    if (g_lastMenuPickCam == nullptr || (nowMs - g_lastMenuPickCamMs) > 1000 || cam == g_lastMenuPickCam) {
+                        OpenXRManager::Get().UpdateMenuCameraFrustum(
+                            effFrustum.tanLeft, effFrustum.tanRight,
+                            effFrustum.tanBottom, effFrustum.tanTop);
+                    }
                 }
             }
             const Vec3 origLeft = Normalize({ origLoc.xx, origLoc.yx, origLoc.zx }, { 1.0f, 0.0f, 0.0f });
@@ -949,16 +999,25 @@ void __fastcall Hooked_BeginCamRender(void* vp, void* cam, void* backup) {
     vrFrustum.tanTop    = std::tan(eyeFov.angleUp);
     vrFrustum.nearZ     = std::clamp(cfg.nearZ, 0.01f, 0.5f);
 
-    if (t_depth < kMaxOverrideDepth) {
-        t_stack[t_depth++] = {
-            vp, cam, backup,
-            origLoc, rawFrustum, origFovRectEnable,
-            effFrustum, vrFrustum,
-            anchorLeft, anchorUp, anchorDir, seatPos,
-            worldLeft, worldUp, worldDir, worldPos,
-            !inRace
-        };
+    if (t_depth >= kMaxOverrideDepth) {
+        uint32_t warnIdx = g_leakedStackLogCount.fetch_add(1, std::memory_order_relaxed);
+        if (warnIdx < 5 || (warnIdx % 300) == 0) {
+            LOG("WARNING: CamOverride stack full (%d/%d); skipping VR override for cam=%p",
+                t_depth, kMaxOverrideDepth, cam);
+        }
+        g_origBeginCamRender(vp, cam, backup);
+        return;
     }
+
+    t_stack[t_depth++] = {
+        vp, cam, backup,
+        origLoc, rawFrustum, origFovRectEnable,
+        effFrustum, vrFrustum,
+        anchorLeft, anchorUp, anchorDir, seatPos,
+        worldLeft, worldUp, worldDir, worldPos,
+        !inRace,
+        false, 0.0f, 0.0f, 0.0f, 0.0f
+    };
 
     // Apply VR pose/frustum BEFORE BeginCamRender so renderState+0x824/0x854 receive vrInvLoc
     g_fnCamSetLoc(cam, &vrLoc, 0);
@@ -990,10 +1049,7 @@ void __fastcall Hooked_EndCamRender(void* vp, void* cam, void* backup) {
     g_origEndCamRender(vp, cam, backup);
 
     if (t_depth > 0 && t_stack[t_depth - 1].cam == cam && t_stack[t_depth - 1].vp == vp) {
-        const CamOverrideEntry& e = t_stack[--t_depth];
-        g_fnCamSetLoc(cam, &e.origLoc, 0);
-        g_fnCamSetFrustum(cam, &e.rawFrustum);
-        SafeWriteU32(static_cast<char*>(cam) + OFF_CAM_FOV_RECT_ENABLE, e.origFovRectEnable);
+        RestoreCameraEntryState(t_stack[--t_depth]);
     } else if (t_depth > 0) {
         // Fallback linear scan if nested out of order
         for (int i = t_depth - 1; i >= 0; --i) {
@@ -1001,9 +1057,7 @@ void __fastcall Hooked_EndCamRender(void* vp, void* cam, void* backup) {
                 const CamOverrideEntry e = t_stack[i];
                 for (int j = i; j < t_depth - 1; ++j) t_stack[j] = t_stack[j + 1];
                 --t_depth;
-                g_fnCamSetLoc(cam, &e.origLoc, 0);
-                g_fnCamSetFrustum(cam, &e.rawFrustum);
-                SafeWriteU32(static_cast<char*>(cam) + OFF_CAM_FOV_RECT_ENABLE, e.origFovRectEnable);
+                RestoreCameraEntryState(e);
                 break;
             }
         }
@@ -1017,7 +1071,7 @@ void __fastcall Hooked_SetupPickRay(void* vp, void* cam, void* overlay) {
         return;
     }
 
-    const CamOverrideEntry* entry = nullptr;
+    CamOverrideEntry* entry = nullptr;
     for (int i = t_depth - 1; i >= 0; --i) {
         if (t_stack[i].cam == cam && t_stack[i].vp == vp) {
             entry = &t_stack[i];
@@ -1066,15 +1120,29 @@ void __fastcall Hooked_SetupPickRay(void* vp, void* cam, void* overlay) {
     const float origTanX = entry->effFrustum.tanLeft   + 0.5f * (origPickNDC[0] + 1.0f) * effSpanX;
     const float origTanY = entry->effFrustum.tanBottom + 0.5f * (origPickNDC[1] + 1.0f) * effSpanY;
 
+    const ULONGLONG nowMs = GetTickCount64();
+    g_lastMenuPickCam = cam;
+    g_lastMenuPickCamMs = nowMs;
+    OpenXRManager::Get().UpdateMenuCameraFrustum(
+        entry->effFrustum.tanLeft, entry->effFrustum.tanRight,
+        entry->effFrustum.tanBottom, entry->effFrustum.tanTop);
+
+    entry->hasSavedOrigPickRay = true;
+    entry->origPickNdcX = origPickNDC[0];
+    entry->origPickNdcY = origPickNDC[1];
+    entry->origPickTanX = origTanX;
+    entry->origPickTanY = origTanY;
+
+    g_hasLastMenuOrigPick = true;
+    g_lastMenuOrigPickNdcX = origPickNDC[0];
+    g_lastMenuOrigPickNdcY = origPickNDC[1];
+    g_lastMenuOrigPickTanX = origTanX;
+    g_lastMenuOrigPickTanY = origTanY;
+    g_lastMenuOrigPickMs = nowMs;
+
     // 3D Manialink overlays (0x5B9A90) transform camPicker (cam + 0x288) by origLoc (restored by EndCamRender),
     // so camPicker must keep the un-rotated origLoc ray even when the headset looks away (>90 deg).
-    void* camPicker = nullptr;
-    if (SafeReadPtr(static_cast<const char*>(cam) + OFF_CAM_PICKER, &camPicker) && camPicker) {
-        char* camPickerBase = static_cast<char*>(camPicker);
-        SafeWriteFloat2(camPickerBase + OFF_PICKER_NDC,    origPickNDC[0], origPickNDC[1]);
-        SafeWriteFloat3(camPickerBase + OFF_PICKER_DIR,    origTanX, origTanY, 1.0f);
-        SafeWriteFloat3(camPickerBase + OFF_PICKER_ORIGIN, 0.0f, 0.0f, 0.0f);
-    }
+    RestoreCamPickerOrigRay(cam, origPickNDC[0], origPickNDC[1], origTanX, origTanY);
 
     const Vec3 vWorld = (entry->anchorLeft * origTanX) + (entry->anchorUp * origTanY) + entry->anchorDir;
     const Vec3 vVr{
@@ -1259,7 +1327,17 @@ void Uninstall() {
     g_loggedOverlay3dMenuCam.store(false);
     g_loggedMenuPickDecouple.store(false);
     g_loggedPreventCarHide.store(false);
+    g_loggedCamPickerRestore.store(false);
+    g_leakedStackLogCount.store(0);
     g_app.store(nullptr);
+    g_lastMenuPickCam = nullptr;
+    g_lastMenuPickCamMs = 0;
+    g_hasLastMenuOrigPick = false;
+    g_lastMenuOrigPickNdcX = 0.0f;
+    g_lastMenuOrigPickNdcY = 0.0f;
+    g_lastMenuOrigPickTanX = 0.0f;
+    g_lastMenuOrigPickTanY = 0.0f;
+    g_lastMenuOrigPickMs = 0;
     g_fnMwIdToCStr = nullptr;
     g_fnCollectionIdToCStr = nullptr;
     {
@@ -1279,6 +1357,24 @@ bool IsInstalled() {
 bool IsInRace() {
     void* app = g_app.load(std::memory_order_relaxed);
     return SafeCheckIsInRace(app);
+}
+
+void OnFrameEnd() {
+    if (t_depth > 0) {
+        uint32_t warnIdx = g_leakedStackLogCount.fetch_add(1, std::memory_order_relaxed);
+        if (warnIdx < 5 || (warnIdx % 300) == 0) {
+            LOG("WARNING: Unmatched BeginCamRender without EndCamRender at frame end (depth=%d); unwinding stack",
+                t_depth);
+        }
+        for (int i = t_depth - 1; i >= 0; --i) {
+            RestoreCameraEntryState(t_stack[i]);
+        }
+        t_depth = 0;
+    }
+    if (IsInRace()) {
+        g_hasLastMenuOrigPick = false;
+        g_lastMenuPickCam = nullptr;
+    }
 }
 
 bool GetActiveModeKey(char* outBuf, size_t bufSize) {

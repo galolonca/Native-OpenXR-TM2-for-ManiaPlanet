@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "xinput_hook.h"
+#include "vr_controller_renderer.h"
 
 struct OpenXRSwapchain {
     XrSwapchain handle = XR_NULL_HANDLE;
@@ -113,6 +114,8 @@ private:
     void DestroyActions();
     void UpdateControllers(bool inRace, bool quadInteractive, const XrPosef& quadPose, float quadW, float quadH);
     void UpdateLaserPointer(bool quadInteractive, const XrPosef& quadPose, float quadW, float quadH, float trigL, float trigR);
+    bool RenderControllerOverlayLayer(const XrView views[2], XrCompositionLayerProjection& outLayer,
+                                      XrCompositionLayerProjectionView outProjViews[2]);
     void ComputeMenuQuadGeometry(float fallbackW, float fallbackH, XrPosef& outPose, float& outW, float& outH);
     void EnsureBorderlessWindowFit(HWND hwnd);
     void ReleaseLaserMouseIfHeld();
@@ -183,6 +186,7 @@ private:
     XrActionSet m_actionSet = XR_NULL_HANDLE;
     XrPath m_handPaths[2] = { XR_NULL_PATH, XR_NULL_PATH };
     XrAction m_actAimPose = XR_NULL_HANDLE;
+    XrAction m_actGripPose = XR_NULL_HANDLE;
     XrAction m_actTrigger = XR_NULL_HANDLE;
     XrAction m_actGrip = XR_NULL_HANDLE;
     XrAction m_actThumbstick = XR_NULL_HANDLE;
@@ -194,6 +198,7 @@ private:
     XrAction m_actBtnMenu = XR_NULL_HANDLE;
     XrAction m_actHaptic = XR_NULL_HANDLE;
     XrSpace m_aimSpace[2] = { XR_NULL_HANDLE, XR_NULL_HANDLE };
+    XrSpace m_gripSpace[2] = { XR_NULL_HANDLE, XR_NULL_HANDLE };
     bool m_actionsInitialized = false;
 
     ID3D11Device* m_d3d11Device = nullptr;
@@ -239,7 +244,9 @@ private:
     // Swapchains
     DXGI_FORMAT m_swapchainFormat = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     OpenXRSwapchain m_eyeSwapchains[2];
+    OpenXRSwapchain m_ctrlEyeSwapchains[2];
     OpenXRSwapchain m_quadSwapchain;
+    VRControllerRenderer m_ctrlRenderer;
 
     XrViewConfigurationView m_viewConfigs[2] = {};
     XrView m_views[2] = {};
@@ -317,6 +324,8 @@ private:
     bool m_handHadHit[2] = { false, false };
     float m_handLastU[2] = { 0.5f, 0.5f };
     float m_handLastV[2] = { 0.5f, 0.5f };
+    float m_handHitDist[2] = { 0.0f, 0.0f };
+    VRControllerHandVisual m_ctrlVisuals[2] = {};
     ULONGLONG m_handLastMoveMs[2] = { 0, 0 };
     ULONGLONG m_activeOffQuadSinceMs = 0;
     bool m_laserHitValid = false;

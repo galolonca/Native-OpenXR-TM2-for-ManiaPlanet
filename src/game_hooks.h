@@ -27,5 +27,6 @@ namespace GameHooks {
     void Uninstall();
     bool IsInstalled();
     bool IsInRace();
+    void OnFrameEnd();
     bool GetActiveModeKey(char* outBuf, size_t bufSize);
 }

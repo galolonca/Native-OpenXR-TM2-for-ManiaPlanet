@@ -909,6 +909,7 @@ bool OpenXRManager::InitActions() {
     };
 
     if (!createAct("aim_pose",   "Aim Pose",        XR_ACTION_TYPE_POSE_INPUT,        2, m_actAimPose) ||
+        !createAct("grip_pose",  "Grip Pose",       XR_ACTION_TYPE_POSE_INPUT,        2, m_actGripPose) ||
         !createAct("trigger",    "Trigger",         XR_ACTION_TYPE_FLOAT_INPUT,       2, m_actTrigger) ||
         !createAct("grip",       "Grip",            XR_ACTION_TYPE_FLOAT_INPUT,       2, m_actGrip) ||
         !createAct("thumbstick", "Thumbstick",      XR_ACTION_TYPE_VECTOR2F_INPUT,    2, m_actThumbstick) ||
@@ -941,6 +942,8 @@ bool OpenXRManager::InitActions() {
 
         pushB(m_actAimPose,         "/user/hand/left/input/aim/pose");
         pushB(m_actAimPose,         "/user/hand/right/input/aim/pose");
+        pushB(m_actGripPose,        "/user/hand/left/input/grip/pose");
+        pushB(m_actGripPose,        "/user/hand/right/input/grip/pose");
         pushB(m_actTrigger,         "/user/hand/left/input/trigger/value");
         pushB(m_actTrigger,         "/user/hand/right/input/trigger/value");
         pushB(m_actGrip,            "/user/hand/left/input/squeeze/value");
@@ -977,9 +980,11 @@ bool OpenXRManager::InitActions() {
                 bindings.push_back({ act, p });
             }
         };
-        pushB(m_actAimPose, "/user/hand/left/input/aim/pose");
-        pushB(m_actAimPose, "/user/hand/right/input/aim/pose");
-        pushB(m_actTrigger, "/user/hand/left/input/select/click");
+        pushB(m_actAimPose,  "/user/hand/left/input/aim/pose");
+        pushB(m_actAimPose,  "/user/hand/right/input/aim/pose");
+        pushB(m_actGripPose, "/user/hand/left/input/grip/pose");
+        pushB(m_actGripPose, "/user/hand/right/input/grip/pose");
+        pushB(m_actTrigger,  "/user/hand/left/input/select/click");
         pushB(m_actTrigger, "/user/hand/right/input/select/click");
         pushB(m_actBtnMenu, "/user/hand/left/input/menu/click");
         pushB(m_actHaptic,  "/user/hand/left/output/haptic");
@@ -1011,13 +1016,22 @@ bool OpenXRManager::InitActions() {
         spInfo.subactionPath = m_handPaths[h];
         spInfo.poseInActionSpace.orientation.w = 1.0f;
         if (XR_FAILED(m_xrCreateActionSpace(m_session, &spInfo, &m_aimSpace[h]))) {
-            LOG("WARNING: xrCreateActionSpace failed for hand %d", h);
+            LOG("WARNING: xrCreateActionSpace(aim) failed for hand %d", h);
             m_aimSpace[h] = XR_NULL_HANDLE;
+        }
+
+        XrActionSpaceCreateInfo gripSpInfo{ XR_TYPE_ACTION_SPACE_CREATE_INFO };
+        gripSpInfo.action = m_actGripPose;
+        gripSpInfo.subactionPath = m_handPaths[h];
+        gripSpInfo.poseInActionSpace.orientation.w = 1.0f;
+        if (XR_FAILED(m_xrCreateActionSpace(m_session, &gripSpInfo, &m_gripSpace[h]))) {
+            LOG("WARNING: xrCreateActionSpace(grip) failed for hand %d", h);
+            m_gripSpace[h] = XR_NULL_HANDLE;
         }
     }
 
     m_actionsInitialized = true;
-    LOG("OpenXR controller actions & aim spaces initialized successfully!");
+    LOG("OpenXR controller actions & aim/grip spaces initialized successfully!");
     return true;
 }
 
@@ -1036,6 +1050,9 @@ void OpenXRManager::DestroyActions() {
     m_handHadHit[0] = m_handHadHit[1] = false;
     m_handLastU[0] = m_handLastU[1] = 0.5f;
     m_handLastV[0] = m_handLastV[1] = 0.5f;
+    m_handHitDist[0] = m_handHitDist[1] = 0.0f;
+    m_ctrlVisuals[0] = {};
+    m_ctrlVisuals[1] = {};
     m_handLastMoveMs[0] = m_handLastMoveMs[1] = 0;
     m_activeOffQuadSinceMs = 0;
     m_laserHitValid = false;
@@ -1046,6 +1063,10 @@ void OpenXRManager::DestroyActions() {
             m_xrDestroySpace(m_aimSpace[h]);
             m_aimSpace[h] = XR_NULL_HANDLE;
         }
+        if (m_gripSpace[h] != XR_NULL_HANDLE && m_xrDestroySpace) {
+            m_xrDestroySpace(m_gripSpace[h]);
+            m_gripSpace[h] = XR_NULL_HANDLE;
+        }
     }
 
     auto destroyAct = [&](XrAction& a) {
@@ -1055,6 +1076,7 @@ void OpenXRManager::DestroyActions() {
         }
     };
     destroyAct(m_actAimPose);
+    destroyAct(m_actGripPose);
     destroyAct(m_actTrigger);
     destroyAct(m_actGrip);
     destroyAct(m_actThumbstick);
@@ -1204,6 +1226,10 @@ bool OpenXRManager::InitBlitResources() {
         return false;
     }
 
+    if (!m_ctrlRenderer.Initialize(m_d3d11Device, m_d3d11Context)) {
+        LOG("WARNING: VRControllerRenderer initialization failed; menu 3D controllers disabled");
+    }
+
     LOG("D3D11 blit & 2-layer UI composite shader pipeline initialized");
     return true;
 }
@@ -1241,6 +1267,7 @@ void OpenXRManager::ReleaseUIBlendCache() {
 }
 
 void OpenXRManager::ReleaseBlitResources() {
+    m_ctrlRenderer.Shutdown();
     ReleaseCopyTexture();
     ReleaseOverlayTextures();
     ReleaseUIBlendCache();
@@ -1632,6 +1659,8 @@ void OpenXRManager::DestroySwapchain(OpenXRSwapchain& sc) {
 void OpenXRManager::DestroyAllSwapchains() {
     DestroySwapchain(m_eyeSwapchains[0]);
     DestroySwapchain(m_eyeSwapchains[1]);
+    DestroySwapchain(m_ctrlEyeSwapchains[0]);
+    DestroySwapchain(m_ctrlEyeSwapchains[1]);
     DestroySwapchain(m_quadSwapchain);
 }
 
@@ -2212,6 +2241,9 @@ void OpenXRManager::UpdateControllers(bool inRace, bool quadInteractive, const X
         m_prevBtnR3 = false;
         m_prevBtnY = false;
         m_handHadHit[0] = m_handHadHit[1] = false;
+        m_handHitDist[0] = m_handHitDist[1] = 0.0f;
+        m_ctrlVisuals[0] = {};
+        m_ctrlVisuals[1] = {};
         m_activeOffQuadSinceMs = 0;
         ReleaseLaserMouseIfHeld();
         return;
@@ -2321,6 +2353,49 @@ void OpenXRManager::UpdateControllers(bool inRace, bool quadInteractive, const X
         m_ctrlInput = nextIn;
     }
 
+    const float trigs[2]      = { trigL, trigR };
+    const float grips[2]      = { gripL, gripR };
+    const XrVector2f sticks[2]= { stickL, stickR };
+    const bool primBtns[2]    = { btnX, btnA };
+    const bool secBtns[2]     = { btnY, btnB };
+    const XrSpaceLocationFlags needPoseFlags =
+        XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
+
+    for (int h = 0; h < 2; ++h) {
+        VRControllerHandVisual& vis = m_ctrlVisuals[h];
+        vis = {};
+        vis.trigger = trigs[h];
+        vis.grip = grips[h];
+        vis.stickX = sticks[h].x;
+        vis.stickY = sticks[h].y;
+        vis.btnPrimary = primBtns[h];
+        vis.btnSecondary = secBtns[h];
+        vis.btnMenu = (h == 0) ? btnMenu : false;
+
+        if (m_frameState.predictedDisplayTime != 0 && m_localSpace != XR_NULL_HANDLE) {
+            if (m_aimSpace[h] != XR_NULL_HANDLE) {
+                XrSpaceLocation aimLoc{ XR_TYPE_SPACE_LOCATION };
+                if (XR_SUCCEEDED(m_xrLocateSpace(m_aimSpace[h], m_localSpace, m_frameState.predictedDisplayTime, &aimLoc)) &&
+                    (aimLoc.locationFlags & needPoseFlags) == needPoseFlags) {
+                    vis.aimValid = true;
+                    vis.aimPose = aimLoc.pose;
+                }
+            }
+            if (m_gripSpace[h] != XR_NULL_HANDLE) {
+                XrSpaceLocation gripLoc{ XR_TYPE_SPACE_LOCATION };
+                if (XR_SUCCEEDED(m_xrLocateSpace(m_gripSpace[h], m_localSpace, m_frameState.predictedDisplayTime, &gripLoc)) &&
+                    (gripLoc.locationFlags & needPoseFlags) == needPoseFlags) {
+                    vis.valid = true;
+                    vis.gripPose = gripLoc.pose;
+                }
+            }
+            if (!vis.valid && vis.aimValid) {
+                vis.valid = true;
+                vis.gripPose = vis.aimPose;
+            }
+        }
+    }
+
     m_lastTrigL = trigL;
     m_lastTrigR = trigR;
     UpdateLaserPointer(quadInteractive, quadPose, quadW, quadH, trigL, trigR);
@@ -2337,6 +2412,12 @@ void OpenXRManager::UpdateLaserPointer(bool quadInteractive, const XrPosef& quad
         quadW <= 0.1f || quadH <= 0.1f) {
         m_hasPrevLaserUV = false;
         m_handHadHit[0] = m_handHadHit[1] = false;
+        m_handHitDist[0] = m_handHitDist[1] = 0.0f;
+        for (int h = 0; h < 2; ++h) {
+            m_ctrlVisuals[h].isActivePointer = false;
+            m_ctrlVisuals[h].laserHit = false;
+            m_ctrlVisuals[h].laserDist = 0.0f;
+        }
         m_activeOffQuadSinceMs = 0;
         ReleaseLaserMouseIfHeld();
         return;
@@ -2350,6 +2431,7 @@ void OpenXRManager::UpdateLaserPointer(bool quadInteractive, const XrPosef& quad
     bool hitValid[2] = { false, false };
     float hitU[2] = { 0.5f, 0.5f };
     float hitV[2] = { 0.5f, 0.5f };
+    float hitDist[2] = { 0.0f, 0.0f };
     float trigVal[2] = { trigL, trigR };
 
     for (int h = 0; h < 2; ++h) {
@@ -2360,6 +2442,9 @@ void OpenXRManager::UpdateLaserPointer(bool quadInteractive, const XrPosef& quad
         }
         const XrSpaceLocationFlags needFlags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
         if ((loc.locationFlags & needFlags) != needFlags) continue;
+
+        m_ctrlVisuals[h].aimValid = true;
+        m_ctrlVisuals[h].aimPose = loc.pose;
 
         XrVector3f orig = loc.pose.position;
         XrVector3f dir  = RotateVecXR(loc.pose.orientation, { 0.0f, 0.0f, -1.0f });
@@ -2381,6 +2466,7 @@ void OpenXRManager::UpdateLaserPointer(bool quadInteractive, const XrPosef& quad
             hitValid[h] = true;
             hitU[h] = u;
             hitV[h] = v;
+            hitDist[h] = t;
         }
     }
 
@@ -2427,6 +2513,14 @@ void OpenXRManager::UpdateLaserPointer(bool quadInteractive, const XrPosef& quad
     }
 
     int curHand = m_activePointerHand;
+    m_handHitDist[0] = hitDist[0];
+    m_handHitDist[1] = hitDist[1];
+    for (int h = 0; h < 2; ++h) {
+        m_ctrlVisuals[h].isActivePointer = (h == curHand);
+        m_ctrlVisuals[h].laserHit = (h == curHand) && hitValid[curHand];
+        m_ctrlVisuals[h].laserDist = (h == curHand && hitValid[curHand]) ? hitDist[curHand] : 0.0f;
+    }
+
     if (!hitValid[curHand]) {
         m_hasPrevLaserUV = false;
         ReleaseLaserMouseIfHeld();
@@ -2758,8 +2852,77 @@ void OpenXRManager::PollHotkeys() {
     }
 }
 
+bool OpenXRManager::RenderControllerOverlayLayer(const XrView views[2],
+                                                 XrCompositionLayerProjection& outLayer,
+                                                 XrCompositionLayerProjectionView outProjViews[2]) {
+    if (!m_initialized.load(std::memory_order_relaxed) ||
+        !m_sessionRunning.load(std::memory_order_acquire) ||
+        m_localSpace == XR_NULL_HANDLE ||
+        !m_ctrlVisuals[0].valid && !m_ctrlVisuals[1].valid) {
+        return false;
+    }
+
+    const uint32_t recW = (m_viewConfigs[0].recommendedImageRectWidth >= 640u)
+        ? m_viewConfigs[0].recommendedImageRectWidth : 1536u;
+    const uint32_t recH = (m_viewConfigs[0].recommendedImageRectHeight >= 640u)
+        ? m_viewConfigs[0].recommendedImageRectHeight : 1536u;
+    const uint32_t ctrlW = std::clamp(((recW * 2u) / 3u + 15u) & ~15u, 1024u, 1536u);
+    const uint32_t ctrlH = std::clamp(((recH * 2u) / 3u + 15u) & ~15u, 1024u, 1536u);
+
+    for (int e = 0; e < 2; ++e) {
+        if (views[e].fov.angleRight <= views[e].fov.angleLeft ||
+            views[e].fov.angleUp    <= views[e].fov.angleDown) {
+            return false;
+        }
+        OpenXRSwapchain& sc = m_ctrlEyeSwapchains[e];
+        if (!EnsureSwapchain(sc, ctrlW, ctrlH, m_swapchainFormat)) {
+            return false;
+        }
+
+        uint32_t imageIndex = 0;
+        XrSwapchainImageAcquireInfo acquireInfo{ XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
+        if (XR_FAILED(m_xrAcquireSwapchainImage(sc.handle, &acquireInfo, &imageIndex))) {
+            return false;
+        }
+
+        XrSwapchainImageWaitInfo waitInfo{ XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO };
+        waitInfo.timeout = XR_INFINITE_DURATION;
+        if (XR_FAILED(m_xrWaitSwapchainImage(sc.handle, &waitInfo))) {
+            XrSwapchainImageReleaseInfo relInfo{ XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
+            m_xrReleaseSwapchainImage(sc.handle, &relInfo);
+            return false;
+        }
+
+        const bool rendered = m_ctrlRenderer.RenderEye(sc.rtvs[imageIndex], sc.width, sc.height, views[e], m_ctrlVisuals);
+
+        XrSwapchainImageReleaseInfo releaseInfo{ XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
+        m_xrReleaseSwapchainImage(sc.handle, &releaseInfo);
+        if (!rendered) {
+            return false;
+        }
+
+        outProjViews[e] = { XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW };
+        outProjViews[e].pose = views[e].pose;
+        outProjViews[e].fov  = views[e].fov;
+        outProjViews[e].subImage.swapchain = sc.handle;
+        outProjViews[e].subImage.imageRect.offset = { 0, 0 };
+        outProjViews[e].subImage.imageRect.extent = {
+            static_cast<int32_t>(ctrlW),
+            static_cast<int32_t>(ctrlH)
+        };
+    }
+
+    outLayer = { XR_TYPE_COMPOSITION_LAYER_PROJECTION };
+    outLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    outLayer.space = m_localSpace;
+    outLayer.viewCount = 2;
+    outLayer.views = outProjViews;
+    return true;
+}
+
 void OpenXRManager::OnPresent(ID3D11Texture2D* gameBackBuffer, bool& outDisableVsync) {
     outDisableVsync = false;
+    GameHooks::OnFrameEnd();
     if (!m_initialized.load() || !gameBackBuffer) return;
 
     XrEventDataBuffer ev{ XR_TYPE_EVENT_DATA_BUFFER };
@@ -2786,6 +2949,11 @@ void OpenXRManager::OnPresent(ID3D11Texture2D* gameBackBuffer, bool& outDisableV
                 Shutdown();
                 return;
             }
+        } else if (ev.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
+            std::lock_guard<std::mutex> lock(m_poseMutex);
+            m_hasRecentered = false;
+            m_quadAnchorInitialized = false;
+            LOG("OpenXR reference space changed; auto-recentering pose & menu quad");
         }
         ev.type = XR_TYPE_EVENT_DATA_BUFFER;
     }
@@ -2824,6 +2992,8 @@ void OpenXRManager::OnPresent(ID3D11Texture2D* gameBackBuffer, bool& outDisableV
     float hudHeightOffset = -0.04f;
     bool hudHeadLocked = false;
     bool disableVsync = true;
+    bool enableControllers = true;
+    bool showControllersInMenu = true;
     {
         std::lock_guard<std::mutex> lock(GetVRConfigMutex());
         const VRConfig& cfg = GetVRConfig();
@@ -2834,6 +3004,8 @@ void OpenXRManager::OnPresent(ID3D11Texture2D* gameBackBuffer, bool& outDisableV
         hudHeightOffset = cfg.hudHeightOffset;
         hudHeadLocked = cfg.hudHeadLocked;
         disableVsync = cfg.disableVsync;
+        enableControllers = cfg.enableControllers;
+        showControllersInMenu = cfg.showControllersInMenu;
     }
 
     outDisableVsync = disableVsync;
@@ -2844,6 +3016,9 @@ void OpenXRManager::OnPresent(ID3D11Texture2D* gameBackBuffer, bool& outDisableV
 
     const bool hooksReady = GameHooks::IsInstalled();
     const bool inRace = hooksReady && GameHooks::IsInRace();
+    const bool allowCtrlOverlay =
+        !inRace && showControllersInMenu && enableControllers &&
+        m_actionsInitialized && (m_sessionState == XR_SESSION_STATE_FOCUSED);
     if (hooksReady && ((inRace != m_prevInRaceForProfile) || (++m_modePollCounter >= 15u))) {
         m_modePollCounter = 0;
         m_prevInRaceForProfile = inRace;
@@ -2914,7 +3089,9 @@ void OpenXRManager::OnPresent(ID3D11Texture2D* gameBackBuffer, bool& outDisableV
         }
 
         XrCompositionLayerQuad quadLayer{ XR_TYPE_COMPOSITION_LAYER_QUAD };
-        const XrCompositionLayerBaseHeader* layers[1] = {};
+        XrCompositionLayerProjection ctrlProjLayer{ XR_TYPE_COMPOSITION_LAYER_PROJECTION };
+        XrCompositionLayerProjectionView ctrlProjViews[2] = {};
+        const XrCompositionLayerBaseHeader* layers[2] = {};
         uint32_t layerCount = 0;
 
         const bool effCursorVis = cursorVisible || m_laserHitValid;
@@ -2940,8 +3117,21 @@ void OpenXRManager::OnPresent(ID3D11Texture2D* gameBackBuffer, bool& outDisableV
                 };
                 quadLayer.pose = m_quadAnchorPose;
                 quadLayer.size = { qw, qh };
-                layers[0] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadLayer);
-                layerCount = 1;
+                layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadLayer);
+            }
+
+            if (allowCtrlOverlay) {
+                XrView latched[2] = {};
+                bool havePose = false;
+                {
+                    std::lock_guard<std::mutex> lock(m_poseMutex);
+                    havePose = m_hasValidPose;
+                    latched[0] = m_latchedViews[0];
+                    latched[1] = m_latchedViews[1];
+                }
+                if (havePose && RenderControllerOverlayLayer(latched, ctrlProjLayer, ctrlProjViews)) {
+                    layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&ctrlProjLayer);
+                }
             }
         }
 
@@ -3034,7 +3224,9 @@ void OpenXRManager::OnPresent(ID3D11Texture2D* gameBackBuffer, bool& outDisableV
         XrCompositionLayerProjectionView projViews[2] = {};
         XrCompositionLayerProjection projLayer{ XR_TYPE_COMPOSITION_LAYER_PROJECTION };
         XrCompositionLayerQuad quadLayer{ XR_TYPE_COMPOSITION_LAYER_QUAD };
-        const XrCompositionLayerBaseHeader* layers[2] = {};
+        XrCompositionLayerProjection ctrlProjLayer{ XR_TYPE_COMPOSITION_LAYER_PROJECTION };
+        XrCompositionLayerProjectionView ctrlProjViews[2] = {};
+        const XrCompositionLayerBaseHeader* layers[3] = {};
         uint32_t layerCount = 0;
 
         if (m_frameState.shouldRender) {
@@ -3128,6 +3320,10 @@ void OpenXRManager::OnPresent(ID3D11Texture2D* gameBackBuffer, bool& outDisableV
 
                     layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quadLayer);
                 }
+            }
+
+            if (allowCtrlOverlay && RenderControllerOverlayLayer(m_aerViews, ctrlProjLayer, ctrlProjViews)) {
+                layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&ctrlProjLayer);
             }
         }
 

@@ -14,7 +14,7 @@ Implemented as a standalone `d3d11.dll` proxy — **no Openplanet**, no external
 - **True 6DoF Stereo via OpenXR:** Works with Virtual Desktop (VDXR), SteamVR, and Oculus/Meta OpenXR runtimes.
 - **Native VR Headset Resolution:** Renders at the headset's VR resolution instead of stretching a 1080p desktop window (with on-the-fly resolution scale cycling).
 - **3D ManiaPlanet Menu:** Preserves the original sky/clouds environment with aligned cursor and VR laser hitboxes.
-- **VR Controller Support:** Laser pointer for menus + driving controls via an XInput bridge with haptic vibration, without interfering with keyboard or physical gamepad bindings.
+- **VR Controller Support & 3D Models:** Articulated 3D VR controller models with a 3D laser pointer in menus and pause screens (automatically hidden during races; toggleable via `showControllersInMenu` in `tm2_vr.ini`) + driving controls via an XInput bridge with haptic vibration, without interfering with keyboard or physical gamepad bindings.
 - **5 Camera Presets:** **Cockpit LHD** (left-hand drive), **Cockpit RHD** (right-hand drive), **Cockpit Center** (Formula), **Hood**, and **Game Cam Default** (3rd-person).
 - **Per-Mode Camera Profiles:** Automatically saves camera offsets, preset selection, and horizon-lock settings separately for each mode/title (including custom ones) in `%USERPROFILE%\Documents\Maniaplanet\tm2_vr.ini`.
 - **Car Window Glass Hiding:** Removes distracting windshield/window reflections in Cockpit and Hood presets while keeping glass intact in 3rd-person view.
@@ -75,6 +75,7 @@ Implemented as a standalone `d3d11.dll` proxy — **no Openplanet**, no external
 - **Authors:** [galolonca](https://github.com/galolonca) & Antigravity (Google DeepMind)
 - Released under the [MIT License](LICENSE).
 - Uses [MinHook](https://github.com/TsudaKageyu/minhook) (BSD-2-Clause) and Khronos [OpenXR SDK headers](https://github.com/KhronosGroup/OpenXR-SDK) (Apache-2.0).
+- Embedded 3D controller geometry (`src/vr_controller_mesh_data.h`) is derived from Unity XR Interaction Toolkit Starter Assets (`UniversalController.fbx`) under the Unity Companion License.
 
 ---
 
@@ -88,7 +89,7 @@ Implemented as a standalone `d3d11.dll` proxy — **no Openplanet**, no external
 - **Настоящее 6DoF-стерео через OpenXR:** работает с Virtual Desktop (VDXR), SteamVR и Oculus/Meta OpenXR.
 - **Нативное разрешение VR-шлема:** рендер в VR-разрешении вместо растягивания 1080p с монитора (с переключением масштаба на лету).
 - **3D-меню ManiaPlanet:** сохраняет оригинальное окружение (небо/облака) и корректные хитбоксы курсора.
-- **Поддержка VR-контроллеров:** лазерная указка в меню + вождение через XInput-мост с виброотдачей, не конфликтует с клавиатурой и обычным геймпадом.
+- **Поддержка VR-контроллеров и 3D-модели:** анимированные 3D-модели VR-контроллеров с 3D-лазером во всех меню и на паузе (автоматически скрываются в гонке; настраивается параметром `showControllersInMenu` в `tm2_vr.ini`) + вождение через XInput-мост с виброотдачей, не конфликтует с клавиатурой и обычным геймпадом.
 - **5 пресетов камеры:** **Cockpit LHD** (левый руль), **Cockpit RHD** (правый руль), **Cockpit Center**, **Hood** (капот) и **Game Cam Default** (3-е лицо).
 - **Автосохранение позиций камеры для каждого режима:** выбранный пресет, смещения и фиксация горизонта сохраняются отдельно для каждого режима / тайтла (включая кастомные) в `%USERPROFILE%\Documents\Maniaplanet\tm2_vr.ini`.
 - **Скрытие стёкол автомобиля:** убирает мешающие отражения и блики в видах из салона и с капота, сохраняя стёкла на виде от 3-го лица.
@@ -149,3 +150,4 @@ Implemented as a standalone `d3d11.dll` proxy — **no Openplanet**, no external
 - **Авторы:** [galolonca](https://github.com/galolonca) и Antigravity (Google DeepMind)
 - Распространяется под лицензией [MIT License](LICENSE).
 - Использует [MinHook](https://github.com/TsudaKageyu/minhook) (BSD-2-Clause) и заголовки Khronos [OpenXR SDK](https://github.com/KhronosGroup/OpenXR-SDK) (Apache-2.0).
+- Встроенная 3D-геометрия контроллеров (`src/vr_controller_mesh_data.h`) основана на ассете `UniversalController.fbx` из Unity XR Interaction Toolkit Starter Assets (Unity Companion License).

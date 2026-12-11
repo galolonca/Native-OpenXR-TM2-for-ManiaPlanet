@@ -10,7 +10,7 @@ if not exist bin mkdir bin
 if not exist obj mkdir obj
 
 set CFLAGS=/LD /O2 /EHsc /std:c++17 /Iinclude /Isrc/minhook /D_CRT_SECURE_NO_WARNINGS
-set COMMON_SRC=src\d3d11_hook.cpp src\game_hooks.cpp src\xinput_hook.cpp src\openxr_manager.cpp src\minhook\buffer.c src\minhook\hook.c src\minhook\trampoline.c src\minhook\hde\hde64.c
+set COMMON_SRC=src\d3d11_hook.cpp src\game_hooks.cpp src\xinput_hook.cpp src\openxr_manager.cpp src\vr_controller_renderer.cpp src\minhook\buffer.c src\minhook\hook.c src\minhook\trampoline.c src\minhook\hde\hde64.c
 set LIBS=d3d11.lib dxgi.lib d3dcompiler.lib advapi32.lib user32.lib
 
 echo ==================================================
