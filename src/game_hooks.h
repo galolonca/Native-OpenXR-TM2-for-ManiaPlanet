@@ -22,11 +22,144 @@ struct GmFrustum {
 };
 static_assert(sizeof(GmFrustum) == 28, "GmFrustum size mismatch");
 
+enum EditorKind : int {
+    EDITOR_NONE = 0,
+    EDITOR_MAP = 1,
+    EDITOR_PAINTER = 2,
+    EDITOR_MESH = 3,
+    EDITOR_ITEM_VEHICLE = 4,
+    EDITOR_MEDIATRACKER = 5,
+    EDITOR_OTHER = 6
+};
+
+struct EditorCameraDelta {
+    float panFwd = 0.0f;      // meters in camera horizontal forward
+    float panRight = 0.0f;    // meters in camera horizontal right
+    float panUp = 0.0f;       // meters vertical
+    float orbitYaw = 0.0f;    // radians
+    float orbitPitch = 0.0f;  // radians
+    float zoomScale = 1.0f;   // multiplicative (>1 zooms out, <1 zooms in)
+    bool  resetPan = false;   // reset turntable pan/height offset
+    bool  hasInput = false;
+};
+
+struct PainterCommand {
+    float scaleDelta = 0.0f;       // Painter_AdjustScale (0xA1EBA0)
+    float rollDelta = 0.0f;        // Painter_AdjustRoll (0xA1E7E0), radians
+    float opacityDelta = 0.0f;     // Painter_AdjustOpacity (0xA1E830)
+    float shininessDelta = 0.0f;   // Painter_AdjustShininess (0xA1E860)
+    bool  toggleSymmetry = false;  // Painter_ToggleSymmetry (0xA221D0)
+    bool  toggleEyedropper = false;// Painter_ToggleColorPicker (0xA21750)
+    bool  undo = false;            // Painter_Undo (0xA26DE0)
+    bool  redo = false;            // Painter_Redo (0xA26E80)
+    bool  resetRoll = false;       // Reset [painter + 0x404] = 0.0f
+    bool  hasCommand = false;
+};
+
+struct PainterLiveState {
+    bool valid = false;
+    int  mode = 0;            // [painter + 0x18]: 1=Fill, 2=Brush, 3=Sticker, 4=Layer, 6=Team
+    bool symmetryOn = false;  // [painter + 0x4D0] != 0
+    bool eyedropperOn = false;// [painter + 0x4C8] != 0
+};
+
+struct WheelTelemetry {
+    bool     contact = false;
+    uint32_t materialId = 0;
+    float    slipCoef = 0.0f;
+    bool     skidding = false;
+    bool     offRoad = false;
+};
+
+struct VehicleTelemetry {
+    bool  valid = false;
+    float speedMs = 0.0f;          // signed forward m/s (vis + 0x528)
+    int   displaySpeedKmh = 0;     // abs(speedMs) * 3.6f
+    float inputSteer = 0.0f;       // [-1..+1] (vis + 0x4C0)
+    float inputGas = 0.0f;         // [0..1] (vis + 0x4C4)
+    bool  isBraking = false;       // (vis + 0x4CC) != 0
+    float engineRpm = 0.0f;        // RPM (vis + 0x5E8)
+    int   engineGear = 1;          // 0=R/N, 1..5 (vis + 0x5F4)
+    bool  isTurbo = false;         // (vis + 0x604) != 0
+    float turboRatio = 0.0f;       // [0..1] (1.0f - *(vis + 0x608))
+    bool  isSliding = false;       // (vis + 0x610) != 0
+    int   wheelsContact = 0;       // 0..4
+    int   wheelsSkidding = 0;      // 0..4
+    float maxWheelSlip = 0.0f;     // max slip coef across contacting wheels
+    bool  offRoadSurface = false;  // contacting wheel on dirt/grass/sand/snow/rock/wood/grate
+    WheelTelemetry wheels[4];      // per-wheel contact, material, slip & skid
+    uint32_t primarySurfaceMat = 0;
+    float gForceLatM = 0.0f;       // integrated cockpit G-force offset (meters @ strength=1.0)
+    float gForceVertM = 0.0f;
+    float gForceLonM = 0.0f;
+    float lookToApexYawRad = 0.0f; // integrated look-to-apex yaw (radians @ strength=1.0)
+    float carAngVelMag = 0.0f;     // rad/s chassis angular velocity (for Comfort Vignette)
+    float carImpactG = 0.0f;       // sudden speed/landing shock magnitude [0..1]
+    bool  justLanded = false;      // wheelsContact 0 -> >0 transition
+    bool  justShiftedGear = false; // gear changed while moving
+    uint64_t lastLandMs = 0;
+    uint64_t lastShiftMs = 0;
+    uint64_t lastImpactMs = 0;
+    float lastImpactStrength = 0.0f;
+    char  carModelName[64] = {};   // sanitized live 3D car model name
+};
+
+struct RaceHudData {
+    bool     valid = false;
+    bool     isCleanRacing = false;      // Safe to hide standard 2D race UI (auto-shows on finish/intro/pause/tab/podium)
+    int32_t  uiSequence = 0;             // EUISequence (1 = Playing)
+    int32_t  raceState = 0;              // ERaceState (0=BeforeStart, 1=Running, 2=Finished, 3=Eliminated)
+    int32_t  scoreTableVis = 0;          // EVisibility (4 = ForcedVisible)
+    bool     tabScoreboardHeld = false;
+    uint32_t inGameMenuFlags = 0;        // bit0=InGameMenuDisplayed, bit1=DialogFrame0..2, bit2=ClassicDialog
+
+    int32_t  arenaNowMs = 0;
+    int32_t  raceStartTimeMs = 0;
+    int32_t  lapStartTimeMs = 0;
+    int32_t  curRaceTimeMs = 0;          // <0 during countdown (-remMs), >=0 while running
+    int32_t  curLapTimeMs = 0;
+
+    int32_t  curCpIndex = 0;             // Number of checkpoints crossed in current race/lap
+    int32_t  totalCheckpoints = 0;       // From RootMap->Blocks (EWayPointType == 2), cached per map
+    int32_t  lastCpTimeMs = -1;
+    bool     hasSplitDelta = false;
+    int32_t  lastCpDeltaMs = 0;          // curCpTime - bestRaceCpTime (negative = faster/cyan, positive = slower/red)
+    uint64_t lastCpCrossMs = 0;          // GetTickCount64() when curCpIndex changed (for 3s split flash)
+
+    bool     hasCompassTarget = false;
+    bool     compassTargetIsFinish = false;
+    float    compassBearingRad = 0.0f;   // 0=ahead, +right, -left, +/-pi=behind
+    float    compassDistMeters = 0.0f;
+    float    compassDeltaY = 0.0f;
+
+    bool     isLapRace = false;
+    int32_t  curLap = 1;
+    int32_t  totalLaps = 1;
+    int32_t  nbRespawns = 0;
+
+    int32_t  rank = 0;                   // 1-based continuous rank (0 if unavailable)
+    int32_t  playerCount = 0;            // Players buffer count
+    int32_t  bestRaceTimeMs = -1;
+    int32_t  prevRaceTimeMs = -1;
+    int32_t  authorTimeMs = -1;
+    int32_t  goldTimeMs = -1;
+    int32_t  silverTimeMs = -1;
+    int32_t  bronzeTimeMs = -1;
+};
+
 namespace GameHooks {
     bool Install();
     void Uninstall();
     bool IsInstalled();
     bool IsInRace();
+    bool IsInEditor();
+    EditorKind GetEditorKind();
+    bool HasActiveMenus();
+    bool GetActiveEditorClassName(char* outBuf, size_t bufSize);
+    bool GetPainterLiveState(PainterLiveState& outState);
+    bool GetVehicleTelemetry(VehicleTelemetry& outTel);
+    bool GetRaceHudData(RaceHudData& outData);
     void OnFrameEnd();
     bool GetActiveModeKey(char* outBuf, size_t bufSize);
+    bool GetActiveCarProfileKey(char* outBuf, size_t bufSize, char* outLegacyFallback, size_t fallbackSize);
 }

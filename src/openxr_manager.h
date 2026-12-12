@@ -3,6 +3,9 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
@@ -20,6 +23,8 @@
 
 #include "xinput_hook.h"
 #include "vr_controller_renderer.h"
+#include "game_hooks.h"
+#include "vr_config.h"
 
 struct OpenXRSwapchain {
     XrSwapchain handle = XR_NULL_HANDLE;
@@ -28,6 +33,21 @@ struct OpenXRSwapchain {
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
     std::vector<XrSwapchainImageD3D11KHR> images;
     std::vector<ID3D11RenderTargetView*> rtvs;
+};
+
+struct EditorPanelLayout {
+    bool visible = false;
+    bool useSlateBacking = false;
+    bool isDeskMode = false;
+    bool isWristMode = false;
+    bool isDragging = false;
+    XrPosef pose{ {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.5f} };
+    float width = 2.20f;
+    float height = 1.24f;
+    float uMin = 0.0f;
+    float vMin = 0.0f;
+    float uSize = 1.0f;
+    float vSize = 1.0f;
 };
 
 class OpenXRManager {
@@ -72,11 +92,28 @@ public:
     bool ShouldPreventFullscreen() const;
     bool IsNativeVrResolutionActive() const;
     void DisableNativeVrResolutionRuntime();
+    void ResetNativeResRuntimeOk() { m_nativeResRuntimeOk.store(true, std::memory_order_relaxed); }
     void NotifyFullscreenBlocked();
+    void RecenterAll();
 
     // Called from XInputHook for VR controller driving & haptic rumble
     void GetControllerInput(VRControllerInput& outInput);
     void SetGameVibration(float left, float right);
+    void NotifyNonVrDriveInput();
+    void StartRepositionMode(int mode); // 1..HUD_PANEL_COUNT = Race HUD panel (mode-1), REPOS_MODE_WHEEL = Air Wheel
+    bool IsRepositionModeActive() const { return m_repositionMode.load(std::memory_order_relaxed) != 0; }
+    int  GetRepositionMode() const { return m_repositionMode.load(std::memory_order_relaxed); }
+    int  GetEffectiveControllerProfile(int& outDetected,
+                                       char* outSysName, size_t sysCap,
+                                       char* outXrPath, size_t pathCap) const;
+
+    // Called from GameHooks when Map Editor / Car Painter / Mesh Modeler is active
+    bool IsEditorWorldPickActive() const;
+    bool IsEditorUiHoverActive() const;
+    bool GetEditorWorldPickRay(XrPosef& outAimPose) const;
+    void ReportEditorWorldPickHit(bool hasHit, float distXR);
+    bool ConsumeEditorCameraDelta(EditorCameraDelta& outDelta);
+    bool ConsumePainterCommand(PainterCommand& outCmd);
 
 private:
     OpenXRManager() = default;
@@ -88,23 +125,32 @@ private:
     bool InitBlitResources();
     void ReleaseBlitResources();
     void ReleaseCopyTexture();
+    void ReleaseMirrorTexture();
     void ReleaseOverlayTextures();
     void ReleaseUIBlendCache();
 
     bool EnsureCopyTexture(const D3D11_TEXTURE2D_DESC& bbDesc);
+    bool EnsureMirrorTexture(const D3D11_TEXTURE2D_DESC& bbDesc, DXGI_FORMAT rtvFmt);
     bool EnsureOverlayTextures(const D3D11_TEXTURE2D_DESC& bbDesc, DXGI_FORMAT rtvFmt);
     bool EnsureSwapchain(OpenXRSwapchain& sc, uint32_t width, uint32_t height, DXGI_FORMAT format);
     void DestroySwapchain(OpenXRSwapchain& sc);
     void DestroyAllSwapchains();
 
     bool BlitSRVToSwapchain(OpenXRSwapchain& sc, ID3D11ShaderResourceView* srcSRV,
-                            float uMin, float vMin, float uSize, float vSize);
+                            float uMin, float vMin, float uSize, float vSize,
+                            float vigStrength = 0.0f, float vigInner = 0.55f, float vigOuter = 1.25f,
+                            float casStrength = 0.0f, uint32_t srcW = 0, uint32_t srcH = 0);
     bool BlitToSwapchain(OpenXRSwapchain& sc, ID3D11Texture2D* gameBackBuffer,
-                         float uMin, float vMin, float uSize, float vSize);
+                         float uMin, float vMin, float uSize, float vSize,
+                         float vigStrength = 0.0f, float vigInner = 0.55f, float vigOuter = 1.25f,
+                         float casStrength = 0.0f);
+    void RenderDesktopMirror(ID3D11Texture2D* gameBackBuffer, VRDesktopMirrorMode mode, float zoom);
     bool BlitUIQuadToSwapchain(OpenXRSwapchain& sc, ID3D11ShaderResourceView* uiSRV,
                                uint32_t texW, uint32_t texH,
                                float cursorU, float cursorV, bool cursorVisible,
-                               bool isOpaqueMode, bool isLaser = false);
+                               bool isOpaqueMode, bool isLaser = false,
+                               float uMin = 0.0f, float vMin = 0.0f, float uSize = 1.0f, float vSize = 1.0f,
+                               bool slateBacking = false, bool deskGrabBar = false, bool isDragging = false);
     void CompositeWorldAndUIToRTV(ID3D11RenderTargetView* targetRTV, uint32_t width, uint32_t height);
     void BlitSRVToRTV(ID3D11RenderTargetView* targetRTV, ID3D11ShaderResourceView* srcSRV, uint32_t width, uint32_t height);
 
@@ -113,22 +159,46 @@ private:
     bool InitActions();
     void DestroyActions();
     void UpdateControllers(bool inRace, bool quadInteractive, const XrPosef& quadPose, float quadW, float quadH);
+    void UpdateEditorControls(EditorKind kind, bool hasModalMenus, bool quadInteractive,
+                              const XrPosef& quadPose, float quadW, float quadH,
+                              bool gripL, bool gripR, float trigL, float trigR,
+                              float stickLX, float stickLY, float stickRX, float stickRY,
+                              bool btnA, bool btnB, bool btnX, bool btnY,
+                              bool btnMenu, bool btnL3, bool btnR3,
+                              bool deferBtnAToRelease, bool btnAConsumedByMenu,
+                              bool deferBtnMenuToRelease, bool btnMenuConsumedByMenu);
     void UpdateLaserPointer(bool quadInteractive, const XrPosef& quadPose, float quadW, float quadH, float trigL, float trigR);
     bool RenderControllerOverlayLayer(const XrView views[2], XrCompositionLayerProjection& outLayer,
                                       XrCompositionLayerProjectionView outProjViews[2]);
     void ComputeMenuQuadGeometry(float fallbackW, float fallbackH, XrPosef& outPose, float& outW, float& outH);
+    void ComputeEditorQuadGeometry(float fallbackW, float fallbackH, XrPosef& outPose, float& outW, float& outH);
+    EditorPanelLayout ComputeEditorPanelLayout(EditorKind kind, bool hasModalMenus, float fallbackW, float fallbackH);
+    bool SampleEditorUIAlphaAt(float u, float v, uint8_t& outAlpha);
+    void UpdateEditorCenterDialogProbe();
     void EnsureBorderlessWindowFit(HWND hwnd);
     void ReleaseLaserMouseIfHeld();
+    void ReleaseAllEditorInputs();
     void TriggerHapticPulse(int hand, float amplitude, int durationMs);
+    void TriggerDelayedHapticCue(int hand, ULONGLONG delayMs, float amplitude, int durationMs);
     void FlushHaptics(bool inRace);
+    void RefreshDetectedControllerProfile();
 
     bool BeginNextXRFrame();
     void EndXRFrameEmpty();
     void SubmitEndFrame(const XrFrameEndInfo& endInfo);
     void ResetOpenXRResources(bool unloadRuntime);
-    void RecenterAll();
     void RecenterQuadUnlocked(const XrVector3f& headPos, const XrQuaternionf& headQuat);
+    void AnchorSettingsQuadToHead();
+    void UpdateSettingsMenuVRPointer(float trigL, float trigR);
     void PollHotkeys();
+    void PollNonVrDriveInputs(bool inRace, bool settingsOpen);
+    bool IsVrDrivingActive(ULONGLONG now) const;
+    void UpdateAirSteeringWheel(float dt, bool gripL, bool gripR, float stickLX, float stickDeadzone,
+                                const VRConfig& cfg, const VehicleTelemetry& tel, float& outSteerX);
+    void UpdateRepositionControls(bool inRace, bool gripL, bool gripR, float trigL, float trigR,
+                                  float stickRY, bool btnX, bool btnB, bool btnMenu);
+    XrPosef ComputeHudPanelPose(const VRConfig& cfg, int panelIdx) const;
+    XrPosef ComputeAirWheelPose(const VRConfig& cfg) const;
 
     HMODULE m_runtimeModule = nullptr;
     PFN_xrGetInstanceProcAddr m_pfnGetInstanceProcAddr = nullptr;
@@ -174,6 +244,8 @@ private:
     PFN_xrGetActionStateVector2f m_xrGetActionStateVector2f = nullptr;
     PFN_xrLocateSpace m_xrLocateSpace = nullptr;
     PFN_xrApplyHapticFeedback m_xrApplyHapticFeedback = nullptr;
+    PFN_xrGetCurrentInteractionProfile m_xrGetCurrentInteractionProfile = nullptr;
+    PFN_xrPathToString m_xrPathToString = nullptr;
 
     XrInstance m_instance = XR_NULL_HANDLE;
     XrSystemId m_systemId = XR_NULL_SYSTEM_ID;
@@ -181,6 +253,14 @@ private:
     XrSpace m_localSpace = XR_NULL_HANDLE;
     XrSpace m_viewSpace = XR_NULL_HANDLE;
     XrSessionState m_sessionState = XR_SESSION_STATE_UNKNOWN;
+    bool m_extBdController = false;
+    bool m_extHpReverb = false;
+    bool m_extFbTouchPro = false;
+    bool m_extMetaTouchPlus = false;
+    char m_systemName[256] = {};
+    char m_xrProfileStr[128] = {};
+    int  m_detectedCtrlProfile = VR_CTRL_PROF_OCULUS_TOUCH;
+    int  m_lastEffCtrlProfile = VR_CTRL_PROF_OCULUS_TOUCH;
 
     // OpenXR Actions & Controller Spaces
     XrActionSet m_actionSet = XR_NULL_HANDLE;
@@ -211,12 +291,14 @@ private:
     ID3D11PixelShader* m_ps = nullptr;
     ID3D11PixelShader* m_psUiBlit = nullptr;
     ID3D11PixelShader* m_psComposite = nullptr;
+    ID3D11PixelShader* m_psMirror = nullptr;
     ID3D11SamplerState* m_sampler = nullptr;
     ID3D11RasterizerState* m_rsState = nullptr;
     ID3D11DepthStencilState* m_dsState = nullptr;
     ID3D11BlendState* m_blendState = nullptr;
     ID3D11Buffer* m_cbParams = nullptr;
     ID3D11Buffer* m_cbUiParams = nullptr;
+    ID3D11Buffer* m_cbMirrorParams = nullptr;
 
     ID3D11Texture2D* m_copyTex = nullptr;
     ID3D11ShaderResourceView* m_copySRV = nullptr;
@@ -224,6 +306,18 @@ private:
     uint32_t m_copyH = 0;
     DXGI_FORMAT m_copySrcFmt = DXGI_FORMAT_UNKNOWN;
     DXGI_FORMAT m_copySrvFmt = DXGI_FORMAT_UNKNOWN;
+
+    ID3D11Texture2D* m_mirrorTex = nullptr;
+    ID3D11ShaderResourceView* m_mirrorSRV = nullptr;
+    uint32_t m_mirrorW = 0;
+    uint32_t m_mirrorH = 0;
+    DXGI_FORMAT m_mirrorFmt = DXGI_FORMAT_UNKNOWN;
+    bool m_mirrorHasFrame = false;
+    bool m_mirrorSmoothValid = false;
+    XrQuaternionf m_mirrorSmoothQuat{ 0.0f, 0.0f, 0.0f, 1.0f };
+    XrQuaternionf m_mirrorEyeQuat{ 0.0f, 0.0f, 0.0f, 1.0f };
+    XrFovf m_mirrorEyeFov{};
+    ULONGLONG m_mirrorLastTickMs = 0;
 
     // Separated 3D World & Transparent UI capture textures
     ID3D11Texture2D* m_worldCleanTex = nullptr;
@@ -237,6 +331,15 @@ private:
     DXGI_FORMAT m_ovBbFmt = DXGI_FORMAT_UNKNOWN;
     DXGI_FORMAT m_ovXrSrvFmt = DXGI_FORMAT_UNKNOWN;
     DXGI_FORMAT m_ovMirrorSrvFmt = DXGI_FORMAT_UNKNOWN;
+    ID3D11Texture2D* m_uiPickStaging[2] = { nullptr, nullptr };
+    bool m_uiPickValid[2] = { false, false };
+    int m_uiPickWriteIdx = 0;
+    uint8_t m_lastUiProbeAlpha = 0;
+    ID3D11Texture2D* m_uiDialogStaging[2] = { nullptr, nullptr };
+    bool m_uiDialogValid[2] = { false, false };
+    int m_uiDialogWriteIdx = 0;
+    bool m_editorCenterDialogActive = false;
+    ULONGLONG m_editorCenterDialogLastSeenMs = 0;
 
     std::mutex m_blendCacheMutex;
     std::vector<std::pair<D3D11_BLEND_DESC, ID3D11BlendState*>> m_uiBlendCache;
@@ -246,6 +349,9 @@ private:
     OpenXRSwapchain m_eyeSwapchains[2];
     OpenXRSwapchain m_ctrlEyeSwapchains[2];
     OpenXRSwapchain m_quadSwapchain;
+    OpenXRSwapchain m_settingsSwapchain;
+    OpenXRSwapchain m_overlaySwapchain;
+    OpenXRSwapchain m_hudSwapchains[HUD_PANEL_COUNT];
     VRControllerRenderer m_ctrlRenderer;
 
     XrViewConfigurationView m_viewConfigs[2] = {};
@@ -253,7 +359,7 @@ private:
     XrFrameState m_frameState{ XR_TYPE_FRAME_STATE };
 
     // Thread-safe pose & AER handoff between Present and GameHooks
-    std::mutex m_poseMutex;
+    mutable std::mutex m_poseMutex;
     XrView m_latchedViews[2] = {};
     XrVector3f m_headPos{ 0.0f, 0.0f, 0.0f };
     XrQuaternionf m_headQuat{ 0.0f, 0.0f, 0.0f, 1.0f };
@@ -297,7 +403,7 @@ private:
     bool m_hasLastCursorPt = false;
 
     // Hotkey edge-detection state
-    bool m_prevKeyState[16] = {};
+    bool m_prevKeyState[HK_COUNT] = {};
 
     // Native VR resolution fallback & logging state
     std::atomic<bool> m_nativeResRuntimeOk{ true };
@@ -317,15 +423,27 @@ private:
     bool m_ctrlSyncedThisFrame = false;
     float m_lastTrigL = 0.0f;
     float m_lastTrigR = 0.0f;
-    bool m_prevBtnL3 = false;
-    bool m_prevBtnR3 = false;
-    bool m_prevBtnY = false;
+    bool m_prevCtrlShortcut[3] = { false, false, false };
+    ULONGLONG m_menuComboDownMs = 0;
+    bool m_menuComboLatched = false;
+    bool m_prevRawBtnA = false;
+    bool m_btnAConsumedByMenu = false;
+    ULONGLONG m_tapBtnAPulseUntilMs = 0;
+    bool m_prevRawBtnMenu = false;
+    bool m_btnMenuConsumedByMenu = false;
+    ULONGLONG m_tapBtnMenuPulseUntilMs = 0;
+    int m_lastLoggedRaceUiSuppress = -1;
+    bool m_settingsTriggerLatch[2] = { false, false };
+    bool m_settingsQuadValid = false;
+    XrPosef m_settingsQuadPose{ {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.25f} };
+    bool m_prevSettingsOpen = false;
     int m_activePointerHand = 1; // 0=Left, 1=Right
     bool m_handHadHit[2] = { false, false };
     float m_handLastU[2] = { 0.5f, 0.5f };
     float m_handLastV[2] = { 0.5f, 0.5f };
     float m_handHitDist[2] = { 0.0f, 0.0f };
     VRControllerHandVisual m_ctrlVisuals[2] = {};
+    VRSteeringWheelVisual m_wheelVisual{};
     ULONGLONG m_handLastMoveMs[2] = { 0, 0 };
     ULONGLONG m_activeOffQuadSinceMs = 0;
     bool m_laserHitValid = false;
@@ -336,6 +454,50 @@ private:
     float m_prevLaserV = 0.5f;
     bool m_laserMouseDown = false;
 
+    mutable std::mutex m_editorMutex;
+    std::atomic<bool> m_editorWorldPickActive{ false };
+    std::atomic<bool> m_editorUiHoverActive{ false };
+    bool m_editorShowUiQuad = true;
+    EditorPanelLayout m_activeEditorPanel{};
+    bool m_hasPrevWorldAim = false;
+    XrVector3f m_prevWorldAimPos{};
+    XrVector3f m_prevWorldAimDir{};
+    int m_worldCursorJitterParity = 0;
+    int m_editorWorldWakeFrames = 0;
+    bool m_editorDeskCustomPose = false;
+    XrPosef m_editorDeskPose{ {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, -0.36f, -1.25f} };
+    bool m_editorDeskDragging = false;
+    int m_editorDeskDragHand = 1;
+    XrVector3f m_editorDeskDragRelPos{};
+    XrQuaternionf m_editorDeskDragRelOri{ 0.0f, 0.0f, 0.0f, 1.0f };
+    bool m_editorWasActive = false;
+    EditorKind m_prevEditorKind = EDITOR_NONE;
+    bool m_prevEditorBtnA = false;
+    bool m_prevEditorBtnB = false;
+    bool m_prevEditorBtnX = false;
+    bool m_prevEditorBtnY = false;
+    bool m_prevEditorBtnMenu = false;
+    bool m_prevEditorBtnL3 = false;
+    bool m_prevEditorBtnR3 = false;
+    bool m_prevEditorWorldDown = false;
+    bool m_prevEditorGripHeld[2] = { false, false };
+    XrVector3f m_prevEditorGripPos[2] = {};
+    bool m_prevEditorPinchActive = false;
+    float m_prevEditorPinchDist = 0.0f;
+    bool m_editorRmbDown = false;
+    bool m_editorDeleteKeyDown = false;
+    bool m_editorShiftKeyDown = false;
+    bool m_prevEditorOffTrigDown = false;
+    float m_editorWheelAccum = 0.0f;
+    bool m_editorWorldHitValid = false;
+    float m_editorWorldHitDist = 0.0f;
+    ULONGLONG m_editorWorldHitMs = 0;
+    ULONGLONG m_editorLastTickMs = 0;
+    XrPosef m_editorWorldAimPose{};
+    bool m_editorWorldAimValid = false;
+    EditorCameraDelta m_pendingEditorCamDelta{};
+    PainterCommand m_pendingPainterCmd{};
+
     std::mutex m_vibMutex;
     float m_gameVibLeft = 0.0f;
     float m_gameVibRight = 0.0f;
@@ -343,6 +505,49 @@ private:
     bool m_prevHapticActive[2] = { false, false };
     ULONGLONG m_pulseEndMs[2] = { 0, 0 };
     float m_pulseAmp[2] = { 0.0f, 0.0f };
+    ULONGLONG m_cue2StartMs[2] = { 0, 0 };
+    ULONGLONG m_cue2EndMs[2] = { 0, 0 };
+    float m_cue2Amp[2] = { 0.0f, 0.0f };
+    int m_prevCueCountdownSec = -1;
+    ULONGLONG m_prevCueCpCrossMs = 0;
+    int m_prevCueRaceState = -1;
+
+    // Active driving device detection (VR vs Keyboard / Wheel / Gamepad)
+    std::atomic<uint64_t> m_lastVrDriveMs{ 0 };
+    std::atomic<uint64_t> m_lastNonVrDriveMs{ 0 };
+    ULONGLONG m_lastJoyPollMs = 0;
+    bool m_joyHasBaseline[3] = { false, false, false };
+    DWORD m_joyPrevAxes[3][4] = {};
+
+    // Air Steering Wheel runtime state
+    bool m_airWheelGrabbed[2] = { false, false };
+    bool m_airWheelPrevNear[2] = { false, false };
+    bool m_airWheelPrevGripBtn[2] = { false, false };
+    float m_airWheelAngleRad = 0.0f;
+    float m_airWheelPrevPairAngle = 0.0f;
+    float m_airWheelPrevHandAngle[2] = { 0.0f, 0.0f };
+    int m_airWheelPrevGrabCount = 0;
+    ULONGLONG m_lastWheelUpdateMs = 0;
+
+    // Hand Grab-to-Place Repositioning (1..HUD_PANEL_COUNT = Race HUD panels, REPOS_MODE_WHEEL = Air Wheel)
+    std::atomic<int> m_repositionMode{ 0 };
+    bool m_reposDragging = false;
+    int m_reposDragHand = 1;
+    XrPosef m_reposLivePose{ {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, -0.2f, -0.6f} };
+    XrVector3f m_reposDragRelPos{};
+    XrQuaternionf m_reposDragRelOri{ 0.0f, 0.0f, 0.0f, 1.0f };
+    bool m_prevReposGrip[2] = { false, false };
+    bool m_reposExitLatch = false;
+    bool m_prevReposBtnX = false;
+    bool m_prevReposBtnB = false;
+    bool m_prevReposBtnMenu = false;
+    ULONGLONG m_lastReposUpdateMs = 0;
+
+    // Perf FPS counter & Comfort Vignette
+    LARGE_INTEGER m_perfLastFrameQpc{};
+    float m_smoothedFps = 0.0f;
+    float m_smoothedFrameMs = 0.0f;
+    float m_vignetteAmount = 0.0f;
 
     std::atomic<bool> m_initialized{ false };
     std::atomic<bool> m_stereoOverrideActive{ false };

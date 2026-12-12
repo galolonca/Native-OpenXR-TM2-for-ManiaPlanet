@@ -27,6 +27,25 @@ struct VRControllerHandVisual {
     bool isActivePointer = false;
     bool laserHit = false;
     float laserDist = 0.0f;
+    uint8_t laserMode = 0;     // 0=UI Cyan, 1=3D World Mint-Green, 2=Delete Orange-Red, 3=Painter Eyedropper Gold, 4=Painter Symmetry Violet
+    float shellTintR = 1.0f;
+    float shellTintG = 1.0f;
+    float shellTintB = 1.0f;
+};
+
+struct VRSteeringWheelVisual {
+    bool visible = false;       // TRUE ONLY in Air Wheel mode during race (or wheel placement mode)
+    XrPosef pose{ {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, -0.26f, -0.42f} };
+    float radius = 0.165f;
+    float steerAngleRad = 0.0f; // positive = clockwise (steer right)
+    bool leftGrabbed = false;
+    bool rightGrabbed = false;
+    bool leftNearRim = false;
+    bool rightNearRim = false;
+    bool repositioning = false;
+    float rpmRatio = 0.0f;      // [0..1] subtle top-rim shift glow
+    bool showLedStrip = true;
+    bool isTurbo = false;
 };
 
 class VRControllerRenderer {
@@ -43,7 +62,8 @@ public:
     bool RenderEye(ID3D11RenderTargetView* targetRTV,
                    uint32_t width, uint32_t height,
                    const XrView& eyeView,
-                   const VRControllerHandVisual hands[2]);
+                   const VRControllerHandVisual hands[2],
+                   const VRSteeringWheelVisual* wheel = nullptr);
 
 private:
     struct MeshRange {
@@ -75,9 +95,17 @@ private:
     uint32_t m_depthW = 0;
     uint32_t m_depthH = 0;
 
+    static constexpr int kWheelLedCount = 8;
+
     MeshRange m_parts[2][8]{};
     MeshRange m_unitCylinder{};
     MeshRange m_unitSphere{};
+    MeshRange m_wheelRim{};
+    MeshRange m_wheelTopBand{};
+    MeshRange m_wheelLeds[kWheelLedCount]{};
+    MeshRange m_wheelSpokes{};
+    MeshRange m_wheelHub{};
+    MeshRange m_wheelGripHalo{};
 
     bool m_initialized = false;
 };

@@ -58,11 +58,38 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
 
     VRControllerInput in{};
     OpenXRManager::Get().GetControllerInput(in);
-    if (!in.active) {
+    if (!in.active && !in.suppressXInput) {
         return res;
     }
 
     const bool hadPhysicalPad = (res == ERROR_SUCCESS);
+    if (hadPhysicalPad) {
+        const XINPUT_GAMEPAD& rawGp = pState->Gamepad;
+        if (rawGp.wButtons != 0 ||
+            rawGp.bLeftTrigger > 25 || rawGp.bRightTrigger > 25 ||
+            std::abs(static_cast<int>(rawGp.sThumbLX)) > 5500 ||
+            std::abs(static_cast<int>(rawGp.sThumbLY)) > 5500 ||
+            std::abs(static_cast<int>(rawGp.sThumbRX)) > 5500 ||
+            std::abs(static_cast<int>(rawGp.sThumbRY)) > 5500) {
+            OpenXRManager::Get().NotifyNonVrDriveInput();
+        }
+    }
+    if (in.suppressXInput) {
+        if (hadPhysicalPad) {
+            return res;
+        }
+        std::memset(pState, 0, sizeof(XINPUT_STATE));
+        {
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            if (!g_hasLastPad || std::memcmp(&g_lastMergedPad, &pState->Gamepad, sizeof(XINPUT_GAMEPAD)) != 0) {
+                g_lastMergedPad = pState->Gamepad;
+                g_hasLastPad = true;
+                ++g_packetNumber;
+            }
+            pState->dwPacketNumber = g_packetNumber;
+        }
+        return ERROR_SUCCESS;
+    }
     if (!hadPhysicalPad) {
         std::memset(pState, 0, sizeof(XINPUT_STATE));
     }
@@ -84,8 +111,10 @@ DWORD WINAPI Hooked_XInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     if (in.btnB)    btns |= XINPUT_GAMEPAD_B;
     if (in.btnX)    btns |= XINPUT_GAMEPAD_X;
     if (in.btnMenu) btns |= XINPUT_GAMEPAD_START;
-    if (in.leftGrip > 0.65f)  btns |= XINPUT_GAMEPAD_LEFT_SHOULDER;
-    if (in.rightGrip > 0.65f) btns |= XINPUT_GAMEPAD_RIGHT_SHOULDER;
+    if (!in.suppressGripButtons) {
+        if (in.leftGrip > 0.65f)  btns |= XINPUT_GAMEPAD_LEFT_SHOULDER;
+        if (in.rightGrip > 0.65f) btns |= XINPUT_GAMEPAD_RIGHT_SHOULDER;
+    }
 
     // Right thumbstick deflection doubles as D-Pad for menu & camera navigation
     if (in.rightStickY > 0.55f)  btns |= XINPUT_GAMEPAD_DPAD_UP;
@@ -120,8 +149,11 @@ DWORD WINAPI Hooked_XInputSetState(DWORD dwUserIndex, XINPUT_VIBRATION* pVibrati
 
     VRControllerInput in{};
     OpenXRManager::Get().GetControllerInput(in);
-    if (!in.active) {
+    if (!in.active && !in.suppressXInput) {
         return res;
+    }
+    if (in.suppressXInput) {
+        return ERROR_SUCCESS;
     }
 
     float left  = static_cast<float>(pVibration->wLeftMotorSpeed) / 65535.0f;

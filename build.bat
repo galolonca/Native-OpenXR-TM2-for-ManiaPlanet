@@ -9,9 +9,9 @@ if %ERRORLEVEL% NEQ 0 (
 if not exist bin mkdir bin
 if not exist obj mkdir obj
 
-set CFLAGS=/LD /O2 /EHsc /std:c++17 /Iinclude /Isrc/minhook /D_CRT_SECURE_NO_WARNINGS
-set COMMON_SRC=src\d3d11_hook.cpp src\game_hooks.cpp src\xinput_hook.cpp src\openxr_manager.cpp src\vr_controller_renderer.cpp src\minhook\buffer.c src\minhook\hook.c src\minhook\trampoline.c src\minhook\hde\hde64.c
-set LIBS=d3d11.lib dxgi.lib d3dcompiler.lib advapi32.lib user32.lib
+set CFLAGS=/LD /O2 /EHsc /std:c++17 /utf-8 /Iinclude /Isrc/minhook /D_CRT_SECURE_NO_WARNINGS
+set COMMON_SRC=src\d3d11_hook.cpp src\game_hooks.cpp src\xinput_hook.cpp src\openxr_manager.cpp src\vr_controller_renderer.cpp src\vr_cockpit_overlay.cpp src\vr_settings_ui.cpp src\minhook\buffer.c src\minhook\hook.c src\minhook\trampoline.c src\minhook\hde\hde64.c
+set LIBS=d3d11.lib dxgi.lib d3dcompiler.lib advapi32.lib user32.lib gdi32.lib winmm.lib
 
 echo ==================================================
 echo  Assembling src\d3d11_thunks.asm

@@ -247,7 +247,7 @@ RGBA SrgbColor(float r, float g, float b, float a = 1.0f) {
 
 struct MeshBuilder {
     std::vector<CtrlVertex> verts;
-    std::vector<uint16_t> indices;
+    std::vector<uint32_t> indices;
 
     uint32_t BeginRange() const {
         return static_cast<uint32_t>(indices.size());
@@ -258,14 +258,14 @@ struct MeshBuilder {
         outCount = static_cast<uint32_t>(indices.size()) - start;
     }
 
-    uint16_t AddVertex(const Vec3& p, const Vec3& n, const RGBA& col) {
+    uint32_t AddVertex(const Vec3& p, const Vec3& n, const RGBA& col) {
         Vec3 nn = Normalize(n, { 0.0f, 1.0f, 0.0f });
-        uint16_t idx = static_cast<uint16_t>(verts.size());
+        uint32_t idx = static_cast<uint32_t>(verts.size());
         verts.push_back({ p.x, p.y, p.z, nn.x, nn.y, nn.z, col.r, col.g, col.b, col.a });
         return idx;
     }
 
-    void AddTri(uint16_t a, uint16_t b, uint16_t c, bool flipWinding = false) {
+    void AddTri(uint32_t a, uint32_t b, uint32_t c, bool flipWinding = false) {
         indices.push_back(a);
         if (flipWinding) {
             indices.push_back(c);
@@ -276,7 +276,7 @@ struct MeshBuilder {
         }
     }
 
-    void AddQuad(uint16_t a, uint16_t b, uint16_t c, uint16_t d, bool flipWinding = false) {
+    void AddQuad(uint32_t a, uint32_t b, uint32_t c, uint32_t d, bool flipWinding = false) {
         AddTri(a, b, c, flipWinding);
         AddTri(a, c, d, flipWinding);
     }
@@ -309,8 +309,8 @@ void AppendTaperedCylinder(MeshBuilder& mb,
     const float nrScale = (slopeLen > 1e-5f) ? (dy / slopeLen) : 1.0f;
     const float nyVal   = (slopeLen > 1e-5f) ? (-avgDr / slopeLen) : 0.0f;
 
-    std::vector<uint16_t> botRing(segs + 1);
-    std::vector<uint16_t> topRing(segs + 1);
+    std::vector<uint32_t> botRing(segs + 1);
+    std::vector<uint32_t> topRing(segs + 1);
 
     for (int i = 0; i <= segs; ++i) {
         float ang = (2.0f * kPi * static_cast<float>(i)) / static_cast<float>(segs);
@@ -338,12 +338,12 @@ void AppendTaperedCylinder(MeshBuilder& mb,
     if (capBot) {
         Vec3 cPos = TransformPoint({ 0.0f, yBot, 0.0f }, origin, q);
         Vec3 cNorm = RotateVec(q, { 0.0f, -1.0f, 0.0f });
-        uint16_t cIdx = mb.AddVertex(cPos, cNorm, col);
-        uint16_t prevIdx = 0;
+        uint32_t cIdx = mb.AddVertex(cPos, cNorm, col);
+        uint32_t prevIdx = 0;
         for (int i = 0; i <= segs; ++i) {
             float ang = (2.0f * kPi * static_cast<float>(i)) / static_cast<float>(segs);
             Vec3 p = TransformPoint({ sx * rBotX * std::cos(ang), yBot, rBotZ * std::sin(ang) }, origin, q);
-            uint16_t cur = mb.AddVertex(p, cNorm, col);
+            uint32_t cur = mb.AddVertex(p, cNorm, col);
             if (i > 0) {
                 mb.AddTri(cIdx, prevIdx, cur, mirrorX);
             }
@@ -354,12 +354,12 @@ void AppendTaperedCylinder(MeshBuilder& mb,
     if (capTop) {
         Vec3 cPos = TransformPoint({ 0.0f, yTop, 0.0f }, origin, q);
         Vec3 cNorm = RotateVec(q, { 0.0f, 1.0f, 0.0f });
-        uint16_t cIdx = mb.AddVertex(cPos, cNorm, col);
-        uint16_t prevIdx = 0;
+        uint32_t cIdx = mb.AddVertex(cPos, cNorm, col);
+        uint32_t prevIdx = 0;
         for (int i = 0; i <= segs; ++i) {
             float ang = (2.0f * kPi * static_cast<float>(i)) / static_cast<float>(segs);
             Vec3 p = TransformPoint({ sx * rTopX * std::cos(ang), yTop, rTopZ * std::sin(ang) }, origin, q);
-            uint16_t cur = mb.AddVertex(p, cNorm, col);
+            uint32_t cur = mb.AddVertex(p, cNorm, col);
             if (i > 0) {
                 mb.AddTri(cIdx, prevIdx, cur, !mirrorX);
             }
@@ -374,7 +374,7 @@ void AppendSphere(MeshBuilder& mb,
                   int stacks, int slices,
                   const RGBA& col) {
     const int stride = slices + 1;
-    std::vector<uint16_t> grid(static_cast<size_t>((stacks + 1) * stride));
+    std::vector<uint32_t> grid(static_cast<size_t>((stacks + 1) * stride));
     for (int i = 0; i <= stacks; ++i) {
         float phi = kPi * static_cast<float>(i) / static_cast<float>(stacks);
         float sp = std::sin(phi);
@@ -387,13 +387,78 @@ void AppendSphere(MeshBuilder& mb,
     }
     for (int i = 0; i < stacks; ++i) {
         for (int j = 0; j < slices; ++j) {
-            uint16_t a = grid[static_cast<size_t>(i * stride + j)];
-            uint16_t b = grid[static_cast<size_t>((i + 1) * stride + j)];
-            uint16_t c = grid[static_cast<size_t>((i + 1) * stride + (j + 1))];
-            uint16_t d = grid[static_cast<size_t>(i * stride + (j + 1))];
+            uint32_t a = grid[static_cast<size_t>(i * stride + j)];
+            uint32_t b = grid[static_cast<size_t>((i + 1) * stride + j)];
+            uint32_t c = grid[static_cast<size_t>((i + 1) * stride + (j + 1))];
+            uint32_t d = grid[static_cast<size_t>(i * stride + (j + 1))];
             mb.AddQuad(a, b, c, d, true);
         }
     }
+}
+
+void AppendTorusArcXY(MeshBuilder& mb,
+                      float majorR, float tubeR,
+                      float uStart, float uEnd,
+                      int uSegs, int vSegs,
+                      const RGBA& col) {
+    const int stride = vSegs + 1;
+    std::vector<uint32_t> grid(static_cast<size_t>((uSegs + 1) * stride));
+    for (int i = 0; i <= uSegs; ++i) {
+        float u = uStart + (uEnd - uStart) * (static_cast<float>(i) / static_cast<float>(uSegs));
+        Vec3 eR{ std::cos(u), std::sin(u), 0.0f };
+        for (int j = 0; j <= vSegs; ++j) {
+            float v = 2.0f * kPi * static_cast<float>(j) / static_cast<float>(vSegs);
+            Vec3 n = eR * std::cos(v) + Vec3{ 0.0f, 0.0f, std::sin(v) };
+            Vec3 p = eR * majorR + n * tubeR;
+            grid[static_cast<size_t>(i * stride + j)] = mb.AddVertex(p, n, col);
+        }
+    }
+    for (int i = 0; i < uSegs; ++i) {
+        for (int j = 0; j < vSegs; ++j) {
+            uint32_t a = grid[static_cast<size_t>(i * stride + j)];
+            uint32_t b = grid[static_cast<size_t>((i + 1) * stride + j)];
+            uint32_t c = grid[static_cast<size_t>((i + 1) * stride + (j + 1))];
+            uint32_t d = grid[static_cast<size_t>(i * stride + (j + 1))];
+            mb.AddQuad(a, b, c, d, false);
+        }
+    }
+}
+
+void AppendSpokeBar(MeshBuilder& mb,
+                    const Vec3& p0, const Vec3& p1,
+                    float halfW, float halfH,
+                    const RGBA& col) {
+    Vec3 dir = Normalize(p1 - p0, { 1.0f, 0.0f, 0.0f });
+    Vec3 upRef{ 0.0f, 0.0f, 1.0f };
+    Vec3 side = Normalize(Cross(upRef, dir), { 0.0f, 1.0f, 0.0f });
+    Vec3 up = Normalize(Cross(dir, side), { 0.0f, 0.0f, 1.0f });
+
+    auto addFace = [&](const Vec3& c0, const Vec3& c1, const Vec3& c2, const Vec3& c3, const Vec3& n) {
+        uint32_t i0 = mb.AddVertex(c0, n, col);
+        uint32_t i1 = mb.AddVertex(c1, n, col);
+        uint32_t i2 = mb.AddVertex(c2, n, col);
+        uint32_t i3 = mb.AddVertex(c3, n, col);
+        // Ensure CCW matches outward normal
+        bool flip = (Dot(Cross(c1 - c0, c2 - c0), n) < 0.0f);
+        mb.AddQuad(i0, i1, i2, i3, flip);
+    };
+
+    Vec3 a00 = p0 - side * halfW - up * halfH;
+    Vec3 a10 = p0 + side * halfW - up * halfH;
+    Vec3 a11 = p0 + side * halfW + up * halfH;
+    Vec3 a01 = p0 - side * halfW + up * halfH;
+
+    Vec3 b00 = p1 - side * halfW - up * halfH;
+    Vec3 b10 = p1 + side * halfW - up * halfH;
+    Vec3 b11 = p1 + side * halfW + up * halfH;
+    Vec3 b01 = p1 - side * halfW + up * halfH;
+
+    addFace(a01, a11, b11, b01, up);
+    addFace(b00, b10, a10, a00, up * -1.0f);
+    addFace(a10, b10, b11, a11, side);
+    addFace(b00, a00, a01, b01, side * -1.0f);
+    addFace(a00, a10, a11, a01, dir * -1.0f);
+    addFace(b00, b01, b11, b10, dir);
 }
 
 class VRCtrlStateBackup {
@@ -651,17 +716,17 @@ bool VRControllerRenderer::BuildGeometry() {
                     kUniversalCtrlIndices[info.indexStart + k + 1],
                     kUniversalCtrlIndices[info.indexStart + k + 2]
                 };
-                uint16_t dstIdx[3] = {};
+                uint32_t dstIdx[3] = {};
                 for (int c = 0; c < 3; ++c) {
                     uint16_t vi = rawIdx[c];
                     if (remap[vi] < 0) {
                         const BakedCtrlVert& bv = kUniversalCtrlVerts[vi];
-                        remap[vi] = mb.AddVertex(
+                        remap[vi] = static_cast<int32_t>(mb.AddVertex(
                             { sx * bv.px, bv.py, bv.pz },
                             { sx * bv.nx, bv.ny, bv.nz },
-                            col);
+                            col));
                     }
-                    dstIdx[c] = static_cast<uint16_t>(remap[vi]);
+                    dstIdx[c] = static_cast<uint32_t>(remap[vi]);
                 }
                 mb.AddTri(dstIdx[0], dstIdx[1], dstIdx[2], mirrorX);
             }
@@ -685,7 +750,46 @@ bool VRControllerRenderer::BuildGeometry() {
         mb.EndRange(s, m_unitSphere.indexStart, m_unitSphere.indexCount);
     }
 
-    if (mb.verts.empty() || mb.indices.empty() || mb.verts.size() >= 65535) {
+    // Unit Air Steering Wheel (R = 1.0m in XY plane, normal +Z toward driver)
+    {
+        const RGBA colWheelRim   = SrgbColor(0.14f, 0.16f, 0.20f);
+        const RGBA colTopStripe  = SrgbColor(0.95f, 0.25f, 0.16f);
+        const RGBA colSpokeMetal = SrgbColor(0.58f, 0.62f, 0.68f);
+        const RGBA colHubDark    = SrgbColor(0.20f, 0.22f, 0.27f);
+
+        uint32_t s = mb.BeginRange();
+        AppendTorusArcXY(mb, 1.0f, 0.115f, 0.0f, 2.0f * kPi, 40, 12, colWheelRim);
+        mb.EndRange(s, m_wheelRim.indexStart, m_wheelRim.indexCount);
+
+        s = mb.BeginRange();
+        AppendTorusArcXY(mb, 1.0f, 0.123f, 0.5f * kPi - 0.12f, 0.5f * kPi + 0.12f, 6, 12, colTopStripe);
+        mb.EndRange(s, m_wheelTopBand.indexStart, m_wheelTopBand.indexCount);
+
+        for (int k = 0; k < kWheelLedCount; ++k) {
+            const float uCenter = (0.5f * kPi + 0.44f - 0.055f) - static_cast<float>(k) * 0.11f;
+            s = mb.BeginRange();
+            AppendTorusArcXY(mb, 1.0f, 0.125f, uCenter - 0.039f, uCenter + 0.039f, 4, 12, colWhite);
+            mb.EndRange(s, m_wheelLeds[k].indexStart, m_wheelLeds[k].indexCount);
+        }
+
+        s = mb.BeginRange();
+        AppendSpokeBar(mb, { -0.22f, -0.02f, -0.04f }, { -0.96f, -0.02f, 0.0f }, 0.085f, 0.036f, colSpokeMetal);
+        AppendSpokeBar(mb, {  0.22f, -0.02f, -0.04f }, {  0.96f, -0.02f, 0.0f }, 0.085f, 0.036f, colSpokeMetal);
+        AppendSpokeBar(mb, {  0.00f, -0.22f, -0.04f }, {  0.00f, -0.96f, 0.0f }, 0.090f, 0.036f, colSpokeMetal);
+        mb.EndRange(s, m_wheelSpokes.indexStart, m_wheelSpokes.indexCount);
+
+        s = mb.BeginRange();
+        AppendTaperedCylinder(mb, { 0.0f, 0.0f, -0.06f }, QuatFromAxisAngle({ 1.0f, 0.0f, 0.0f }, 0.5f * kPi),
+                              0.27f, 0.27f, 0.23f, 0.23f,
+                              -0.12f, 0.10f, 20, true, true, colHubDark, false);
+        mb.EndRange(s, m_wheelHub.indexStart, m_wheelHub.indexCount);
+
+        s = mb.BeginRange();
+        AppendTorusArcXY(mb, 1.0f, 0.145f, 0.0f, 2.0f * kPi, 36, 10, colWhite);
+        mb.EndRange(s, m_wheelGripHalo.indexStart, m_wheelGripHalo.indexCount);
+    }
+
+    if (mb.verts.empty() || mb.indices.empty()) {
         LOG("ERROR: Invalid controller geometry counts (v=%zu, i=%zu)", mb.verts.size(), mb.indices.size());
         return false;
     }
@@ -701,7 +805,7 @@ bool VRControllerRenderer::BuildGeometry() {
     }
 
     D3D11_BUFFER_DESC ibd{};
-    ibd.ByteWidth = static_cast<UINT>(mb.indices.size() * sizeof(uint16_t));
+    ibd.ByteWidth = static_cast<UINT>(mb.indices.size() * sizeof(uint32_t));
     ibd.Usage = D3D11_USAGE_IMMUTABLE;
     ibd.BindFlags = D3D11_BIND_INDEX_BUFFER;
     D3D11_SUBRESOURCE_DATA isd{};
@@ -768,7 +872,8 @@ void VRControllerRenderer::Shutdown() {
 bool VRControllerRenderer::RenderEye(ID3D11RenderTargetView* targetRTV,
                                      uint32_t width, uint32_t height,
                                      const XrView& eyeView,
-                                     const VRControllerHandVisual hands[2]) {
+                                     const VRControllerHandVisual hands[2],
+                                     const VRSteeringWheelVisual* wheel) {
     if (!m_initialized || !targetRTV || width == 0 || height == 0) return false;
     if (!EnsureDepthTarget(width, height)) return false;
 
@@ -791,7 +896,7 @@ bool VRControllerRenderer::RenderEye(ID3D11RenderTargetView* targetRTV,
     UINT stride = sizeof(CtrlVertex);
     UINT offset = 0;
     m_context->IASetVertexBuffers(0, 1, &m_vb, &stride, &offset);
-    m_context->IASetIndexBuffer(m_ib, DXGI_FORMAT_R16_UINT, 0);
+    m_context->IASetIndexBuffer(m_ib, DXGI_FORMAT_R32_UINT, 0);
 
     m_context->VSSetShader(m_vs, nullptr, 0);
     m_context->PSSetShader(m_ps, nullptr, 0);
@@ -856,7 +961,7 @@ bool VRControllerRenderer::RenderEye(ID3D11RenderTargetView* targetRTV,
         };
 
         // Static controller shell & dark faceplate/stick base
-        drawMesh(m_parts[h][PART_BASE],    ctrlWorld, { 1.0f, 1.0f, 1.0f, 1.0f }, false);
+        drawMesh(m_parts[h][PART_BASE],    ctrlWorld, { hand.shellTintR, hand.shellTintG, hand.shellTintB, 1.0f }, false);
         drawMesh(m_parts[h][PART_FACEPAD], ctrlWorld, { 1.0f, 1.0f, 1.0f, 1.0f }, false);
 
         // Animated Index Trigger (-15 deg squeeze around X)
@@ -893,19 +998,85 @@ bool VRControllerRenderer::RenderEye(ID3D11RenderTargetView* targetRTV,
                  BuildModelMatrix(ctrlPos + RotateVec(ctrlQ, btnBOff), ctrlQ),
                  hand.btnSecondary ? colCyanAct : colGraphite, false);
 
-        // Home / Menu button (subtle cyan glow on active laser pointer hand)
+        // Home / Menu button (tinted glow on active laser pointer hand)
         const Vec3 btnHOff = partPivot(PART_BTN_HOME) + Vec3{ 0.0f, hand.btnMenu ? -0.0014f : 0.0f, 0.0f };
         const bool homeGlow = hand.isActivePointer || hand.btnMenu;
+        RGBA homeCol = colGraphite;
+        if (homeGlow) {
+            if (hand.laserMode == 2)      homeCol = SrgbColor(1.00f, 0.45f, 0.20f);
+            else if (hand.laserMode == 3) homeCol = SrgbColor(1.00f, 0.86f, 0.22f);
+            else if (hand.laserMode == 4) homeCol = SrgbColor(0.76f, 0.44f, 1.00f);
+            else if (hand.laserMode == 1) homeCol = SrgbColor(0.24f, 0.94f, 0.58f);
+            else                          homeCol = SrgbColor(0.22f, 0.80f, 1.00f);
+        }
         drawMesh(m_parts[h][PART_BTN_HOME],
                  BuildModelMatrix(ctrlPos + RotateVec(ctrlQ, btnHOff), ctrlQ),
-                 homeGlow ? SrgbColor(0.22f, 0.80f, 1.00f) : colGraphite, homeGlow);
+                 homeCol, homeGlow);
+    }
+
+    // Optional 3D Virtual Air Steering Wheel (strictly rendered ONLY when wheel->visible is true)
+    Mat4 wheelWorld = IdentityMat4();
+    bool drawWheel = (wheel && wheel->visible);
+    if (drawWheel) {
+        const Vec3 wPos{ wheel->pose.position.x, wheel->pose.position.y, wheel->pose.position.z };
+        const XrQuaternionf wBaseQ = NormalizeQuat(wheel->pose.orientation);
+        const XrQuaternionf wTurnQ = QuatFromAxisAngle({ 0.0f, 0.0f, 1.0f }, -wheel->steerAngleRad);
+        const XrQuaternionf wQ = MulQuat(wBaseQ, wTurnQ);
+        const float r = std::clamp(wheel->radius, 0.08f, 0.35f);
+        wheelWorld = BuildModelMatrix(wPos, wQ, { r, r, r });
+
+        const bool anyGrab = wheel->leftGrabbed || wheel->rightGrabbed;
+        drawMesh(m_wheelRim,    wheelWorld, { 1.0f, 1.0f, 1.0f, 1.0f }, false);
+        drawMesh(m_wheelSpokes, wheelWorld, { 1.0f, 1.0f, 1.0f, 1.0f }, false);
+        drawMesh(m_wheelHub,    wheelWorld, { 1.0f, 1.0f, 1.0f, 1.0f }, false);
+        if (wheel->showLedStrip) {
+            const float r = std::clamp(wheel->rpmRatio, 0.0f, 1.0f);
+            const int lit = std::clamp(static_cast<int>(std::lround(r * static_cast<float>(kWheelLedCount))), 0, kWheelLedCount);
+            const bool shiftFlashOff = (r > 0.92f) && (((GetTickCount64() / 65ULL) & 1ULL) != 0ULL);
+            const RGBA ledOffCol = SrgbColor(0.08f, 0.10f, 0.14f, 1.0f);
+            const RGBA ledTurboCol = SrgbColor(0.18f, 0.90f, 1.00f, 1.0f);
+            for (int i = 0; i < kWheelLedCount; ++i) {
+                const bool isLit = (!shiftFlashOff) && (i < lit);
+                if (isLit) {
+                    RGBA c{};
+                    if (wheel->isTurbo) {
+                        c = ledTurboCol;
+                    } else if (i < 4) {
+                        c = SrgbColor(0.18f, 0.92f, 0.44f, 1.0f);
+                    } else if (i < 6) {
+                        c = SrgbColor(0.98f, 0.80f, 0.16f, 1.0f);
+                    } else {
+                        c = SrgbColor(1.00f, 0.24f, 0.16f, 1.0f);
+                    }
+                    drawMesh(m_wheelLeds[i], wheelWorld, c, true);
+                } else {
+                    drawMesh(m_wheelLeds[i], wheelWorld, ledOffCol, false);
+                }
+            }
+        } else {
+            const bool shiftFlash = anyGrab && (wheel->rpmRatio > 0.85f);
+            drawMesh(m_wheelTopBand, wheelWorld,
+                     shiftFlash ? SrgbColor(1.00f, 0.35f, 0.12f, 1.0f) : RGBA{ 1.0f, 1.0f, 1.0f, 1.0f },
+                     shiftFlash);
+        }
     }
 
     // ------------------------------------------------------------------------
-    // Pass 2: Translucent emissive 3D laser beam & hit bead for active pointer
+    // Pass 2: Translucent emissive 3D laser beam, hit bead & steering wheel grip halo
     // ------------------------------------------------------------------------
     D3D11Hook::CallOriginalOMSetBlendState(m_context, m_blendPremul, bf, 0xFFFFFFFFu);
     m_context->OMSetDepthStencilState(m_dssTranslucent, 0);
+
+    if (drawWheel && (wheel->repositioning || wheel->leftGrabbed || wheel->rightGrabbed ||
+                      wheel->leftNearRim || wheel->rightNearRim)) {
+        RGBA haloCol = SrgbColor(0.35f, 0.72f, 1.00f, 0.36f);
+        if (wheel->repositioning) {
+            haloCol = SrgbColor(0.22f, 0.96f, 0.58f, 0.65f);
+        } else if (wheel->leftGrabbed || wheel->rightGrabbed) {
+            haloCol = SrgbColor(0.24f, 0.88f, 1.00f, 0.28f);
+        }
+        drawMesh(m_wheelGripHalo, wheelWorld, haloCol, true);
+    }
 
     for (int h = 0; h < 2; ++h) {
         const VRControllerHandVisual& hand = hands[h];
@@ -917,14 +1088,42 @@ bool VRControllerRenderer::RenderEye(ID3D11RenderTargetView* targetRTV,
 
         const float startOff = -0.015f;
         const bool hasHit = hand.laserHit && (hand.laserDist > 0.05f);
-        const float beamLen = hasHit ? (hand.laserDist - startOff) : 0.35f;
+        const float fallbackLen = (hand.laserMode != 0) ? 2.50f : 0.35f;
+        const float beamLen = hasHit ? (hand.laserDist - startOff) : fallbackLen;
         const bool clicking = (hand.trigger > 0.65f);
 
         const float beamRadius = clicking ? 0.0021f : 0.0015f;
-        const float beamAlpha = hasHit ? (clicking ? 0.92f : 0.72f) : 0.32f;
-        const RGBA beamCol = clicking
-            ? SrgbColor(0.65f, 0.96f, 1.00f, beamAlpha)
-            : SrgbColor(0.20f, 0.85f, 1.00f, beamAlpha);
+        const float beamAlpha = hasHit ? (clicking ? 0.92f : 0.72f) : ((hand.laserMode != 0) ? 0.52f : 0.32f);
+
+        RGBA beamCol{};
+        RGBA emitCol{};
+        RGBA hitCol{};
+        if (hand.laserMode == 1) {
+            beamCol = clicking ? SrgbColor(0.72f, 1.00f, 0.84f, beamAlpha)
+                               : SrgbColor(0.22f, 0.96f, 0.58f, beamAlpha);
+            emitCol = SrgbColor(0.45f, 1.00f, 0.70f, 0.92f);
+            hitCol  = SrgbColor(0.80f, 1.00f, 0.88f, 0.95f);
+        } else if (hand.laserMode == 2) {
+            beamCol = clicking ? SrgbColor(1.00f, 0.68f, 0.35f, beamAlpha)
+                               : SrgbColor(1.00f, 0.42f, 0.18f, beamAlpha);
+            emitCol = SrgbColor(1.00f, 0.52f, 0.25f, 0.92f);
+            hitCol  = SrgbColor(1.00f, 0.78f, 0.45f, 0.95f);
+        } else if (hand.laserMode == 3) {
+            beamCol = clicking ? SrgbColor(1.00f, 0.95f, 0.55f, beamAlpha)
+                               : SrgbColor(1.00f, 0.84f, 0.18f, beamAlpha);
+            emitCol = SrgbColor(1.00f, 0.90f, 0.35f, 0.92f);
+            hitCol  = SrgbColor(1.00f, 0.96f, 0.62f, 0.95f);
+        } else if (hand.laserMode == 4) {
+            beamCol = clicking ? SrgbColor(0.88f, 0.72f, 1.00f, beamAlpha)
+                               : SrgbColor(0.74f, 0.40f, 1.00f, beamAlpha);
+            emitCol = SrgbColor(0.82f, 0.54f, 1.00f, 0.92f);
+            hitCol  = SrgbColor(0.92f, 0.78f, 1.00f, 0.95f);
+        } else {
+            beamCol = clicking ? SrgbColor(0.65f, 0.96f, 1.00f, beamAlpha)
+                               : SrgbColor(0.20f, 0.85f, 1.00f, beamAlpha);
+            emitCol = SrgbColor(0.45f, 0.92f, 1.00f, 0.90f);
+            hitCol  = SrgbColor(0.75f, 0.98f, 1.00f, 0.95f);
+        }
 
         const Mat4 beamWorld = BuildModelMatrix(
             aimPos + aimFwd * startOff,
@@ -937,17 +1136,19 @@ bool VRControllerRenderer::RenderEye(ID3D11RenderTargetView* targetRTV,
             aimPos + aimFwd * startOff,
             aimQ,
             { 0.0024f, 0.0024f, 0.0024f });
-        drawMesh(m_unitSphere, emitWorld, SrgbColor(0.45f, 0.92f, 1.00f, 0.90f), true);
+        drawMesh(m_unitSphere, emitWorld, emitCol, true);
 
-        // Small 3D hit bead just in front of the UI quad intersection
+        // Small 3D hit bead just in front of the UI quad or 3D surface intersection
         if (hasHit) {
             const float hitPosDist = (std::max)(0.02f, hand.laserDist - 0.006f);
-            const float dotR = clicking ? 0.0085f : 0.0060f;
+            const float dotR = (hand.laserMode != 0)
+                ? std::clamp(0.005f + 0.004f * hand.laserDist, 0.006f, 0.045f)
+                : (clicking ? 0.0085f : 0.0060f);
             const Mat4 hitWorld = BuildModelMatrix(
                 aimPos + aimFwd * hitPosDist,
                 aimQ,
                 { dotR, dotR, dotR });
-            drawMesh(m_unitSphere, hitWorld, SrgbColor(0.75f, 0.98f, 1.00f, 0.95f), true);
+            drawMesh(m_unitSphere, hitWorld, hitCol, true);
         }
     }
 

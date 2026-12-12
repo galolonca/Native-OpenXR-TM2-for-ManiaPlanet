@@ -7,19 +7,20 @@
 ## English
 
 Native C++ OpenXR 6DoF VR mod for **Trackmania² / ManiaPlanet 4** (`Canyon`, `Stadium`, `Valley`, `Lagoon`, and custom titles/modes).  
-Implemented as a standalone `d3d11.dll` proxy — **no Openplanet**, no external injectors, and no game file patching required.
+Implemented as a standalone `d3d11.dll` proxy — **no Openplanet**, no external injectors, and no game file patching required. When no VR headset is connected, the game runs normally in flat desktop mode.
 
 ### Features
 
 - **True 6DoF Stereo via OpenXR:** Works with Virtual Desktop (VDXR), SteamVR, and Oculus/Meta OpenXR runtimes.
-- **Native VR Headset Resolution:** Renders at the headset's VR resolution instead of stretching a 1080p desktop window (with on-the-fly resolution scale cycling).
-- **3D ManiaPlanet Menu:** Preserves the original sky/clouds environment with aligned cursor and VR laser hitboxes.
-- **VR Controller Support & 3D Models:** Articulated 3D VR controller models with a 3D laser pointer in menus and pause screens (automatically hidden during races; toggleable via `showControllersInMenu` in `tm2_vr.ini`) + driving controls via an XInput bridge with haptic vibration, without interfering with keyboard or physical gamepad bindings.
-- **5 Camera Presets:** **Cockpit LHD** (left-hand drive), **Cockpit RHD** (right-hand drive), **Cockpit Center** (Formula), **Hood**, and **Game Cam Default** (3rd-person).
-- **Per-Mode Camera Profiles:** Automatically saves camera offsets, preset selection, and horizon-lock settings separately for each mode/title (including custom ones) in `%USERPROFILE%\Documents\Maniaplanet\tm2_vr.ini`.
-- **Car Window Glass Hiding:** Removes distracting windshield/window reflections in Cockpit and Hood presets while keeping glass intact in 3rd-person view.
-- **Stunt Car Visibility Fix:** Prevents the car mesh from disappearing during stunts and flips.
-- **Configurable In-Race HUD:** Switch between Cockpit-Fixed and Head-Locked race HUD anchoring.
+- **Native VR Resolution, Smooth Desktop Mirror & CAS:** Renders at the headset's VR resolution with live scaling, smooth stabilized desktop mirror (`Stabilized` / `Single Eye` / `Raw` / `Off` + zoom), and optional **AMD CAS sharpening** (`[EXP]`).
+- **In-Game VR Settings UI (`F5` / `Hold A`):** Bilingual (`EN` / `RU`) 7-tab menu (`Camera`, `Wheel & FFB`, `Race HUD`, `Display`, `[EXP]`, `Keybinds`, `Controllers`) with full keyboard & controller rebinding and a one-click **Compact (60%/80% TKL)** keybind preset.
+- **3D Menus & Multi-Controller Profiles:** Articulated 3D controller models with a laser pointer in menus and editors, auto-detected + manual OpenXR profiles (**Oculus Touch**, **Pico 4 / Neo 3**, **Valve Index**, **HTC Vive**, **HP Reverb G2 / WMR**), and a conflict-free XInput driving bridge with smart input-source detection for keyboard, gamepad, and wheel users.
+- **Virtual Air Steering Wheel:** Interactive 3D cockpit wheel with 1- or 2-hand Grip steering, automatic rotation matching front wheels when released, optional sticky grip, pseudo-FFB haptics, optional 8-LED RPM/Shift/Turbo bar, and Grab-to-Place positioning.
+- **Modular 7-Panel Race HUD:** **Speed / RPM / Gear / Turbo / FPS**, **Timer / Laps / Respawns**, **Checkpoints / Split**, **Rank / Medals**, **4-Wheel Grip / Slip / Surface**, **3D Next-CP / Finish Compass**, and **Pop-up Split Delta Bar** — saved per 3D car model, with adjustable opacity, minimal frameless style, cockpit-only visibility, and auto-hiding of the game's standard 2D HUD while driving (auto-restored on Finish, Pause menu, Podium, `Tab` scoreboard, or outside cockpit).
+- **VR Map Editor & Car Painter:** Full 6DoF camera orbit/pan/zoom/pinch, direct VR hand placement & car painting rays, switchable `Wrist` / `Desk` / `Full` VR panels, control hints card, and seamless Map Editor ↔ Test Drive transitions.
+- **5 Camera Presets & Per-Car / Per-Mode Profiles:** **Cockpit LHD**, **Cockpit RHD**, **Cockpit Center**, **Hood**, and **Game Cam Default** (3rd-person); auto-saved per mode & 3D car model in `%USERPROFILE%\Documents\Maniaplanet\tm2_vr.ini` with per-car reset.
+- **Car Window Glass Hiding & Stunt Car Fix:** Removes distracting windshield reflections in Cockpit and Hood views and prevents the car mesh from disappearing during stunts and flips.
+- **Comfort & Sensory (`[EXP]`):** Comfort Vignette, stereo-locked G-Force head motion, Look-to-Apex, and Haptic Race Cues for countdown and checkpoint splits.
 
 ### Installation & Uninstall
 
@@ -31,10 +32,13 @@ Implemented as a standalone `d3d11.dll` proxy — **no Openplanet**, no external
 
 ### Controls
 
-#### Keyboard
+All keyboard bindings and VR controller shortcuts can be customized inside the in-game **VR Settings (`F5` / `Hold A`)** menu, including a **Compact (60%/80%)** preset (`Alt + Arrows / W / S / R`) for keyboards without a Numpad.
+
+#### Keyboard (Default)
 
 | Key | Action |
 | :--- | :--- |
+| `F5` | Open / close in-game VR Settings menu |
 | `F6` | Cycle VR resolution (`1.0x` → `1.25x` → `0.85x` → Desktop) |
 | `F7` | Toggle Cockpit handedness (`LHD` ↔ `RHD`) |
 | `F8` | Recenter VR pose, menu, and HUD |
@@ -47,18 +51,18 @@ Implemented as a standalone `d3d11.dll` proxy — **no Openplanet**, no external
 | `Numpad + / -` | Shift camera forward / backward |
 | `Numpad 5` | Reset camera offset for current preset |
 
-#### VR Controllers
+#### VR Controllers (Default)
 
-| Input | Action |
+| Context & Input | Action |
 | :--- | :--- |
-| **Menu:** Laser pointer (either hand) + Trigger | Point and click menu elements |
-| **Driving:** Left Stick | Steering |
-| **Driving:** Right Trigger / Left Trigger | Accelerate / Brake |
-| **Driving:** Right Stick | D-Pad (menu & camera navigation) |
-| **Driving:** `A` / `B` / `X` / `Menu` / `Grip` | Gamepad buttons (`A` / `B` / `X` / `Start` / `LB` & `RB`) + haptic feedback |
-| **Shortcut:** `L3` (Left Stick Click) | Recenter VR pose, menu, and HUD |
-| **Shortcut:** `Y` | Toggle Cockpit `LHD` ↔ `RHD` |
-| **Shortcut:** `R3` (Right Stick Click) | Cycle camera preset |
+| **Anytime:** `Hold A` (`0.35s`, `Tap = A`) | Open / close VR Settings menu (customizable in **Controllers**) |
+| **Menu:** Laser pointer + Trigger | Point and click menu elements |
+| **Driving:** Left Stick or `Grip` Air Wheel | Steer (Thumbstick or 1/2-hand 3D cockpit wheel) |
+| **Driving:** `R-Trig` / `L-Trig` & `R-Stick` | Accelerate / Brake & D-Pad |
+| **Driving:** `L3` / `Y` / `R3` | Recenter / `LHD` ↔ `RHD` / Cycle preset (customizable) |
+| **Map Editor:** `L/R-Stick`, `1 Grip`, `2 Grips` | Move / Orbit, Drag World, Pinch Zoom (`R3` cycles UI mode) |
+| **Map Editor:** `R-Trig` / `L-Trig`, `A/B`, `X/Y` | Place / Delete, Rotate / RMB, Undo / Redo |
+| **Car Painter:** `R-Trig` / `L-Trig`, `A/B`, `X/Y` | Spray / Roll `+90°`, Symmetry / Picker, Undo / Redo (`1/2 Grips` Orbit/Zoom) |
 
 ### Requirements & Compatibility
 
@@ -82,19 +86,20 @@ Implemented as a standalone `d3d11.dll` proxy — **no Openplanet**, no external
 ## Русский
 
 Нативный C++ OpenXR 6DoF VR-мод для **Trackmania² / ManiaPlanet 4** (`Canyon`, `Stadium`, `Valley`, `Lagoon` и кастомные тайтлы/режимы).  
-Полностью нативный `d3d11.dll`-прокси: **без Openplanet**, без сторонних инъекторов и без патчинга файлов игры.
+Полностью нативный `d3d11.dll`-прокси: **без Openplanet**, без сторонних инъекторов и без патчинга файлов игры. Если VR-шлем не подключён, игра запускается в обычном плоском режиме.
 
 ### Основные возможности
 
 - **Настоящее 6DoF-стерео через OpenXR:** работает с Virtual Desktop (VDXR), SteamVR и Oculus/Meta OpenXR.
-- **Нативное разрешение VR-шлема:** рендер в VR-разрешении вместо растягивания 1080p с монитора (с переключением масштаба на лету).
-- **3D-меню ManiaPlanet:** сохраняет оригинальное окружение (небо/облака) и корректные хитбоксы курсора.
-- **Поддержка VR-контроллеров и 3D-модели:** анимированные 3D-модели VR-контроллеров с 3D-лазером во всех меню и на паузе (автоматически скрываются в гонке; настраивается параметром `showControllersInMenu` в `tm2_vr.ini`) + вождение через XInput-мост с виброотдачей, не конфликтует с клавиатурой и обычным геймпадом.
-- **5 пресетов камеры:** **Cockpit LHD** (левый руль), **Cockpit RHD** (правый руль), **Cockpit Center**, **Hood** (капот) и **Game Cam Default** (3-е лицо).
-- **Автосохранение позиций камеры для каждого режима:** выбранный пресет, смещения и фиксация горизонта сохраняются отдельно для каждого режима / тайтла (включая кастомные) в `%USERPROFILE%\Documents\Maniaplanet\tm2_vr.ini`.
-- **Скрытие стёкол автомобиля:** убирает мешающие отражения и блики в видах из салона и с капота, сохраняя стёкла на виде от 3-го лица.
-- **Фикс видимости машины при трюках:** убирает отключение отрисовки кузова при переворотах и прыжках.
-- **Настраиваемый HUD в гонке:** переключение между фиксацией в кабине и привязкой к взгляду.
+- **Нативное VR-разрешение, плавное зеркало монитора и CAS:** рендер в разрешении шлема со сменой масштаба на лету, сглаженное зеркало рабочего стола (`Stabilized` / `Single Eye` / `Raw` / `Off` + зум) и опциональная резкость **AMD CAS** (`[EXP]`).
+- **Внутриигровое меню настроек VR (`F5` / `Удерж. A`):** интерфейс на русском и английском с 7 вкладками (`Камера`, `Руль и FFB`, `HUD гонки`, `Экран`, `[EXP]`, `Клавиши`, `Контроллеры`), полным переназначением клавиш и пресетом **Компакт (60%/80% TKL)** без Numpad.
+- **3D-меню и профили контроллеров:** анимированные 3D-модели контроллеров с лазером в меню и редакторах, автоопределение + ручной выбор профилей OpenXR (**Oculus Touch**, **Pico 4 / Neo 3**, **Valve Index**, **HTC Vive**, **HP Reverb G2 / WMR**) и XInput-мост вождения, не конфликтующий с клавиатурой, геймпадом и рулём.
+- **Виртуальный воздушный руль:** интерактивный 3D-руль в салоне с хватом одной или двумя руками, синхронным вращением за передними колёсами когда руль отпущен, опциональным прилипающим хватом, pseudo-FFB виброотдачей, 8-сегментной LED-полоской RPM/Turbo и ручным размещением в кокпите.
+- **Модульный гоночный HUD (7 панелей):** **Скорость / RPM / Передача / Turbo / FPS**, **Таймер / Круги / Респавны**, **Чекпоинты / Сплит**, **Позиция / Медали**, **Монитор 4 колёс / сцепления / покрытия**, **3D-компас до чекпоинта / финиша** и **Всплывающая полоса сплита** — с перетаскиванием рукой, сохранением под каждую модель авто, настройкой прозрачности, минималистичным стилем без рамок, режимом «Только в салоне» и скрытием стандартного 2D HUD во время гонки (автоматически возвращается на финише, в меню паузы, на подиуме, по `Tab` и вне салона).
+- **VR-адаптация редакторов карт и машин:** 6DoF-обзор, перемещение и зум руками, прямое наведение и покраска контроллером, режимы панели UI (`На руке` / `Стол` / `Полный`), карточка подсказок и плавные переходы между редактором и тестовым заездом.
+- **5 пресетов камеры и автосохранение профилей:** **Cockpit LHD**, **Cockpit RHD**, **Cockpit Center**, **Hood** и **Game Cam Default** (3-е лицо); настройки сохраняются отдельно под каждый режим и 3D-модель машины в `%USERPROFILE%\Documents\Maniaplanet\tm2_vr.ini` с возможностью сбросить профиль только текущей машины.
+- **Скрытие стёкол автомобиля и фикс видимости при трюках:** убирает блики на стёклах в видах из салона и с капота и не даёт кузову исчезать при переворотах.
+- **Комфорт и тактильные эффекты (`[EXP]`):** виньетка комфорта, стерео-синхронная инерция головы от перегрузок, поворот взгляда в апекс и тактильные сигналы отсчёта и сплитов.
 
 ### Установка и удаление
 
@@ -106,10 +111,13 @@ Implemented as a standalone `d3d11.dll` proxy — **no Openplanet**, no external
 
 ### Управление
 
-#### Клавиатура
+Все клавиши и кнопки VR-контроллеров можно переназначить прямо во внутриигровом меню **Настроек VR (`F5` / `Удерж. A`)**, включая пресет **Компакт (60%/80%)** (`Alt + Стрелки / W / S / R`) для клавиатур без Numpad.
+
+#### Клавиатура (по умолчанию)
 
 | Клавиша | Действие |
 | :--- | :--- |
+| `F5` | Открыть / закрыть меню настроек VR |
 | `F6` | Цикл VR-разрешения (`1.0x` → `1.25x` → `0.85x` → Desktop) |
 | `F7` | Переключение левого / правого руля (`LHD` ↔ `RHD`) |
 | `F8` | Рецентрирование позы VR, меню и HUD |
@@ -122,18 +130,18 @@ Implemented as a standalone `d3d11.dll` proxy — **no Openplanet**, no external
 | `Numpad + / -` | Сдвиг камеры вперёд / назад |
 | `Numpad 5` | Сброс смещения камеры для текущего пресета |
 
-#### VR-контроллеры
+#### VR-контроллеры (по умолчанию)
 
-| Ввод | Действие |
+| Режим и ввод | Действие |
 | :--- | :--- |
-| **Меню:** Лазерная указка (любой рукой) + курок | Наведение и клик по интерфейсу |
-| **Гонка:** Левый стик | Руль |
-| **Гонка:** Правый курок / Левый курок | Газ / Тормоз |
-| **Гонка:** Правый стик | D-Pad (навигация в меню и камеры) |
-| **Гонка:** `A` / `B` / `X` / `Menu` / `Grip` | Кнопки геймпада (`A` / `B` / `X` / `Start` / `LB` и `RB`) + вибрация |
-| **Шорткат:** `L3` (нажатие на левый стик) | Рецентрирование позы VR, меню и HUD |
-| **Шорткат:** `Y` | Переключение левого / правого руля (`LHD` ↔ `RHD`) |
-| **Шорткат:** `R3` (нажатие на правый стик) | Переключение пресета камеры |
+| **Всегда:** `Удерж. A` (`0.35с`, клик = `A`) | Открыть / закрыть меню настроек VR (настраивается в **Контроллеры**) |
+| **Меню:** Лазерная указка + курок | Наведение и клик по интерфейсу |
+| **Гонка:** Левый стик или `Grip` воздушного руля | Руль (стик или 3D-руль в салоне одной/двумя руками) |
+| **Гонка:** `П.Курок` / `Л.Курок` и `П.Стик` | Газ / Тормоз и D-Pad |
+| **Гонка:** `L3` / `Y` / `R3` | Рецентрирование / `LHD` ↔ `RHD` / Смена пресета (настраивается) |
+| **Редактор карт:** `Стики`, `1 Grip`, `2 Grips` | Движение / орбита, тащить сцену, зум руками (`R3` — режим UI) |
+| **Редактор карт:** `П/Л Курок`, `A/B`, `X/Y` | Ставить / удалить, поворот / ПКМ, отмена / повтор |
+| **Редактор авто:** `П/Л Курок`, `A/B`, `X/Y` | Красить / поворот `+90°`, симметрия / пипетка, отмена / повтор (`1/2 Grips` — орбита/зум) |
 
 ### Требования и совместимость
 

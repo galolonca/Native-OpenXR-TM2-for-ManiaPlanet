@@ -3,6 +3,7 @@
 #include "game_hooks.h"
 #include "xinput_hook.h"
 #include "vr_config.h"
+#include "vr_settings_ui.h"
 #include "log.h"
 #include "MinHook.h"
 
@@ -546,6 +547,15 @@ static HRESULT WINAPI Hooked_Present(IDXGISwapChain* pSwapChain, UINT SyncInterv
             }
             backBuffer->Release();
         }
+    } else {
+        ID3D11Texture2D* backBuffer = nullptr;
+        if (SUCCEEDED(pSwapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer))) && backBuffer) {
+            {
+                ScopedFlag xrGuard(t_inOpenXRCall);
+                VRSettingsUI::Get().TickFlatMode(pSwapChain, backBuffer);
+            }
+            backBuffer->Release();
+        }
     }
 
     UINT effectiveSync = disableVsync ? 0u : SyncInterval;
@@ -650,6 +660,7 @@ void Shutdown(bool processTerminating) {
             MH_DisableHook(MH_ALL_HOOKS);
             MH_Uninitialize();
         }
+        VRSettingsUI::Get().Shutdown();
         OpenXRManager::Get().Shutdown();
         g_hasCarGlassShaders.store(false, std::memory_order_release);
         AcquireSRWLockExclusive(&g_glassMapLock);

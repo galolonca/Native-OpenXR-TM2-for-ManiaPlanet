@@ -5,7 +5,9 @@
 struct VRControllerInput {
     bool active = false;
     bool inRace = false;
-    float steerX = 0.0f;       // Left thumbstick X [-1..+1]
+    bool suppressXInput = false;
+    bool suppressGripButtons = false;
+    float steerX = 0.0f;       // Left thumbstick or Air Wheel [-1..+1]
     float leftStickY = 0.0f;   // Left thumbstick Y [-1..+1]
     float rightStickX = 0.0f;  // Right thumbstick X [-1..+1]
     float rightStickY = 0.0f;  // Right thumbstick Y [-1..+1]
